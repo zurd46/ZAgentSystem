@@ -1,4 +1,4 @@
-"""Pydantic models for all data flowing through the system."""
+"""Pydantic-Modelle für API-Anfragen, API-Antworten und interne Datenstrukturen."""
 
 from __future__ import annotations
 
@@ -10,27 +10,108 @@ from pydantic import BaseModel, Field
 from .enums import AgentRole, TaskState, WorkflowState
 
 
-# ──────────────────────────────────────────────
-#  Agent Communication
-# ──────────────────────────────────────────────
+# ══════════════════════════════════════════════
+#  API Request-Modelle
+# ══════════════════════════════════════════════
+
+
+class WorkflowRequest(BaseModel):
+    """Anfrage zum Starten eines neuen Softwareentwicklungs-Workflows."""
+
+    title: str = Field(..., min_length=3, max_length=200, description="Projekt-Titel")
+    description: str = Field(
+        ..., min_length=10, max_length=5000, description="Detaillierte Projektbeschreibung"
+    )
+    context: str = Field(
+        default="",
+        max_length=10000,
+        description="Zusätzlicher Kontext (Teamgröße, Tech-Stack, Randbedingungen)",
+    )
+    requirements: list[str] = Field(
+        default_factory=list, description="Liste spezifischer Anforderungen"
+    )
+    metadata: dict[str, Any] = Field(default_factory=dict, description="Beliebige Metadaten")
+
+
+class AgentExecuteRequest(BaseModel):
+    """Anfrage zur direkten Ausführung eines einzelnen Agenten."""
+
+    title: str = Field(..., min_length=3, max_length=200)
+    description: str = Field(..., min_length=10, max_length=5000)
+    workflow_id: str | None = Field(default=None)
+    context: str | None = Field(default=None)
+    input_data: dict[str, Any] = Field(default_factory=dict)
+
+
+class RAGQuery(BaseModel):
+    """Anfrage an das RAG-System für semantische Suche."""
+
+    query: str = Field(..., min_length=3, max_length=2000, description="Suchtext")
+    agent_role: AgentRole | None = Field(
+        default=None, description="Optional: auf Agenten-Rolle filtern"
+    )
+    filter_criteria: dict[str, Any] = Field(
+        default_factory=dict, description="Weitere Metadaten-Filter"
+    )
+    top_k: int = Field(default=5, ge=1, le=50, description="Anzahl Ergebnisse")
+    min_score: float = Field(default=0.7, ge=0.0, le=1.0, description="Minimale Relevanz")
+
+
+# ══════════════════════════════════════════════
+#  API Response-Modelle
+# ══════════════════════════════════════════════
+
+
+class HealthResponse(BaseModel):
+    """Antwort des Health-Endpunkts."""
+
+    status: str = Field(..., description="'healthy', 'degraded' oder 'unhealthy'")
+    version: str = Field(..., description="Systemversion")
+    rag_initialized: bool = Field(..., description="Ist das RAG-System bereit?")
+    timestamp: datetime = Field(default_factory=datetime.utcnow)
+
+
+class AgentListResponse(BaseModel):
+    """Ein einzelner Agent in der Agentenliste."""
+
+    role: AgentRole = Field(..., description="Rolle des Agenten")
+    capabilities: list[str] = Field(..., description="Fähigkeiten dieses Agenten")
+
+
+class RAGResult(BaseModel):
+    """Ergebnis einer RAG-Suche."""
+
+    query: str
+    chunks: list[dict[str, Any]] = Field(
+        ..., description="Gefundene Chunks mit Metadaten und Scores"
+    )
+    total_found: int
+    execution_time_ms: float
+
+
+# ══════════════════════════════════════════════
+#  Interne Modelle
+# ══════════════════════════════════════════════
 
 
 class AgentMessage(BaseModel):
-    """A message sent between agents via the communication bus."""
+    """Nachricht zwischen Agenten via Communication Bus."""
 
-    message_id: str = Field(default_factory=lambda: f"msg_{datetime.utcnow().timestamp()}")
+    message_id: str = Field(
+        default_factory=lambda: f"msg_{datetime.utcnow().timestamp()}"
+    )
     sender_role: AgentRole
-    recipient_role: AgentRole | None = None  # None = broadcast
+    recipient_role: AgentRole | None = None
     workflow_id: str
     task_id: str | None = None
     content: str
     metadata: dict[str, Any] = Field(default_factory=dict)
     timestamp: datetime = Field(default_factory=datetime.utcnow)
-    message_type: str = "general"  # general, status, request, response, review
+    message_type: str = "general"
 
 
 class AgentStatus(BaseModel):
-    """Status report sent by an agent after executing a task."""
+    """Statusbericht eines Agenten nach Aufgabenausführung."""
 
     agent_role: AgentRole
     workflow_id: str
@@ -47,15 +128,12 @@ class AgentStatus(BaseModel):
     needs_review: bool = False
 
 
-# ──────────────────────────────────────────────
-#  Tasks & Workflows
-# ──────────────────────────────────────────────
-
-
 class Task(BaseModel):
-    """A single unit of work assigned to an agent."""
+    """Eine einzelne Arbeitseinheit, die einem Agenten zugewiesen wird."""
 
-    task_id: str = Field(default_factory=lambda: f"task_{datetime.utcnow().timestamp()}")
+    task_id: str = Field(
+        default_factory=lambda: f"task_{datetime.utcnow().timestamp()}"
+    )
     workflow_id: str
     title: str
     description: str
@@ -71,7 +149,7 @@ class Task(BaseModel):
 
 
 class TaskResult(BaseModel):
-    """Result returned after a task execution."""
+    """Ergebnis einer Aufgabenausführung."""
 
     task_id: str
     workflow_id: str
@@ -84,9 +162,11 @@ class TaskResult(BaseModel):
 
 
 class Workflow(BaseModel):
-    """Top-level workflow representing a software development project."""
+    """Ein Softwareentwicklungs-Workflow mit allen Tasks."""
 
-    workflow_id: str = Field(default_factory=lambda: f"wf_{datetime.utcnow().timestamp()}")
+    workflow_id: str = Field(
+        default_factory=lambda: f"wf_{datetime.utcnow().timestamp()}"
+    )
     title: str
     description: str
     state: WorkflowState = WorkflowState.CREATED
@@ -98,18 +178,8 @@ class Workflow(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
-class WorkflowRequest(BaseModel):
-    """Request to start a new workflow."""
-
-    title: str
-    description: str
-    context: str = ""
-    requirements: list[str] = Field(default_factory=list)
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-
 class WorkflowStatus(BaseModel):
-    """Full status of a workflow for API responses."""
+    """Vollständiger Status-Report für einen Workflow (API-Antwort)."""
 
     workflow_id: str
     title: str
@@ -121,13 +191,8 @@ class WorkflowStatus(BaseModel):
     completed_at: datetime | None = None
 
 
-# ──────────────────────────────────────────────
-#  RAG Models
-# ──────────────────────────────────────────────
-
-
 class DocumentChunk(BaseModel):
-    """A chunked document stored in the vector store."""
+    """Ein gechunkter Textabschnitt mit Embedding und Metadaten."""
 
     chunk_id: str
     document_id: str
@@ -135,22 +200,3 @@ class DocumentChunk(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     embedding: list[float] | None = None
     chunk_index: int = 0
-
-
-class RAGQuery(BaseModel):
-    """A query to the RAG system."""
-
-    query: str
-    agent_role: AgentRole | None = None
-    filter_criteria: dict[str, Any] = Field(default_factory=dict)
-    top_k: int = 5
-    min_score: float = 0.7
-
-
-class RAGResult(BaseModel):
-    """Result from a RAG query."""
-
-    query: str
-    chunks: list[DocumentChunk]
-    total_found: int
-    execution_time_ms: float
