@@ -21,6 +21,7 @@ from loguru import logger  # noqa: E402
 
 from app.models.schemas import WorkflowRequest  # noqa: E402
 from app.orchestration.orchestrator import get_orchestrator  # noqa: E402
+from app.orchestration.workflow import get_workflow_manager  # noqa: E402
 
 
 async def main() -> int:
@@ -46,6 +47,26 @@ async def main() -> int:
 
     orchestrator = get_orchestrator()
     workflow = await orchestrator.start_workflow(request)
+    wid = workflow.workflow_id
+    manager = get_workflow_manager()
+
+    # start_workflow läuft im Hintergrund -> hier auf Abschluss pollen, damit der
+    # Event-Loop lebt und der Hintergrund-Task tatsächlich durchläuft.
+    print(f"\nWorkflow {wid} gestartet – warte auf Abschluss (Hintergrund-Ausführung) ...")
+    terminal = {"completed", "failed", "cancelled"}
+    last = -1
+    for _ in range(600):  # max ~50 min bei 5s-Intervall
+        await asyncio.sleep(5)
+        wf = await manager.get_workflow(wid)
+        if wf is None:
+            continue
+        workflow = wf
+        done = sum(1 for t in wf.tasks if t.state.value in ("completed", "failed"))
+        if done != last or wf.state.value in terminal:
+            print(f"  … {wf.state.value}: {done}/{len(wf.tasks)} Tasks fertig")
+            last = done
+        if wf.state.value in terminal:
+            break
 
     print("\n" + "═" * 70)
     print(f"WORKFLOW: {workflow.title}")
