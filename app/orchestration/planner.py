@@ -20,6 +20,11 @@ class Planner:
         for task in workflow.tasks:
             in_degree.setdefault(task.task_id, 0)
             for dep in task.depends_on:
+                # Nur echte Task-Abhängigkeiten zählen. Unaufgelöste Referenzen
+                # (z. B. vom LLM erzeugte Titel, die auf keinen Task mappen)
+                # würden den Task sonst dauerhaft verwaisen lassen (in_degree nie 0).
+                if dep not in task_map:
+                    continue
                 adj.setdefault(dep, []).append(task.task_id)
                 in_degree[task.task_id] = in_degree.get(task.task_id, 0) + 1
 
