@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from typing import Any
 
@@ -98,7 +99,7 @@ class AgentMessage(BaseModel):
     """Nachricht zwischen Agenten via Communication Bus."""
 
     message_id: str = Field(
-        default_factory=lambda: f"msg_{datetime.utcnow().timestamp()}"
+        default_factory=lambda: f"msg_{uuid.uuid4().hex}"
     )
     sender_role: AgentRole
     recipient_role: AgentRole | None = None
@@ -132,7 +133,7 @@ class Task(BaseModel):
     """Eine einzelne Arbeitseinheit, die einem Agenten zugewiesen wird."""
 
     task_id: str = Field(
-        default_factory=lambda: f"task_{datetime.utcnow().timestamp()}"
+        default_factory=lambda: f"task_{uuid.uuid4().hex}"
     )
     workflow_id: str
     title: str
@@ -165,7 +166,7 @@ class Workflow(BaseModel):
     """Ein Softwareentwicklungs-Workflow mit allen Tasks."""
 
     workflow_id: str = Field(
-        default_factory=lambda: f"wf_{datetime.utcnow().timestamp()}"
+        default_factory=lambda: f"wf_{uuid.uuid4().hex}"
     )
     title: str
     description: str

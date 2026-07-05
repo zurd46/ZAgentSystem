@@ -95,7 +95,8 @@ class WorkflowOrchestrator:
                 )
                 return
 
-            # Tasks aus Plan extrahieren
+            # Tasks aus Plan extrahieren (depends_on sind hier TITEL)
+            new_tasks: list[Task] = []
             for task_data in planned_task.output_data.get("planned_tasks", []):
                 task = Task(
                     workflow_id=workflow_id,
@@ -106,6 +107,17 @@ class WorkflowOrchestrator:
                     priority=task_data.get("priority", 0),
                     input_data=task_data.get("input_data", {}),
                 )
+                new_tasks.append(task)
+
+            # Titel -> neue task_id abbilden (normalisiert: Groß/Klein + Whitespace).
+            def _norm(s: str) -> str:
+                return " ".join(str(s).lower().split())
+
+            title_to_id = {_norm(t.title): t.task_id for t in new_tasks}
+            for task in new_tasks:
+                task.depends_on = [
+                    title_to_id[_norm(d)] for d in task.depends_on if _norm(d) in title_to_id
+                ]
                 await self._workflow_manager.add_task(workflow_id, task)
 
             workflow = await self._workflow_manager.get_workflow(workflow_id)
@@ -124,6 +136,14 @@ class WorkflowOrchestrator:
                 coros = []
                 exec_tasks = []  # nur Tasks mit Agent -> Ausrichtung zu results
                 for task in level_tasks:
+                    # Bereits erledigte Tasks (z. B. der vorab ausgeführte
+                    # Planungs-Task) nicht erneut ausführen.
+                    if task.state in (
+                        TaskState.COMPLETED,
+                        TaskState.FAILED,
+                        TaskState.CANCELLED,
+                    ):
+                        continue
                     agent = (
                         AgentRegistry.get_agent(task.assigned_role.value)
                         if task.assigned_role

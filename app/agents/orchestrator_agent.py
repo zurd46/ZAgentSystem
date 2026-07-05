@@ -119,10 +119,11 @@ Antworte AUSSCHLIESSLICH mit einem gültigen JSON-Array. Keine Erklärungen, kei
             )
             tasks.append(task)
 
-        title_to_id = {t.title: t.task_id for t in tasks}
-        for task in tasks:
-            task.depends_on = [title_to_id.get(d, d) for d in task.depends_on]
-
+        # depends_on bleibt als TITEL erhalten (nicht auf task_id mappen):
+        # Der WorkflowOrchestrator erzeugt aus dem Plan eigene Task-Objekte mit
+        # neuen IDs und mappt die Titel dort auf seine IDs. Würde hier auf die
+        # (lokalen) IDs gemappt, wären sie dort veraltet und die Abhängigkeiten
+        # griffen nicht -> alle Tasks liefen gleichzeitig.
         return tasks
 
     def _default_plan(self, workflow: Workflow) -> list[dict[str, Any]]:
