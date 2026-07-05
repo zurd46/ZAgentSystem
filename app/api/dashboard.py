@@ -201,6 +201,22 @@ _HTML = r"""<!doctype html>
   .agent .prev{margin-top:10px;font-size:12.5px;background:var(--soft);border:1px solid var(--border-soft);border-radius:10px;
     padding:0 12px;max-height:0;overflow:hidden;transition:max-height .28s,padding .28s;white-space:pre-wrap;word-break:break-word;line-height:1.5}
   .agent.show .prev{max-height:320px;overflow:auto;padding:11px 12px}
+  /* Live-Status: klare, animierte Zustände */
+  .agent.run{background:linear-gradient(180deg,color-mix(in srgb,var(--run) 7%,var(--panel)),var(--panel));
+    border-color:color-mix(in srgb,var(--run) 45%,var(--border));box-shadow:0 8px 24px -10px color-mix(in srgb,var(--run) 55%,transparent)}
+  .agent.run::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;
+    background:linear-gradient(90deg,transparent,var(--run),transparent);background-size:220% 100%;animation:shimmer 1.3s linear infinite}
+  @keyframes shimmer{0%{background-position:220% 0}100%{background-position:-220% 0}}
+  .agent.ok{background:linear-gradient(180deg,color-mix(in srgb,var(--ok) 5%,var(--panel)),var(--panel))}
+  .agent.fail{background:linear-gradient(180deg,color-mix(in srgb,var(--fail) 6%,var(--panel)),var(--panel))}
+  .agent .ic{transition:background .25s,transform .25s}
+  .agent.run .ic{background:var(--run-bg);border-color:transparent;animation:bob 1.6s ease-in-out infinite}
+  .agent.ok .ic{background:var(--ok-bg);border-color:transparent}
+  .agent.fail .ic{background:var(--fail-bg);border-color:transparent}
+  @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+  .agent .badge{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;
+    padding:3px 10px;border-radius:999px;background:var(--idle-bg);color:var(--idle);text-transform:uppercase;letter-spacing:.03em}
+  .agent .badge .led{width:7px;height:7px;border-radius:50%;background:currentColor}
 
   /* ---------- Verlauf ---------- */
   .hist{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-md);box-shadow:var(--shadow-sm);
@@ -439,7 +455,27 @@ _HTML = r"""<!doctype html>
   $("hclear").onclick=async()=>{ if(!confirm("Alles zurücksetzen? Löscht den kompletten Verlauf, das RAG-Wissen und alle Lektionen.")) return;
     const r=await H("/admin/reset",{method:"POST"}); toast(r.ok?"System zurückgesetzt.":"Reset fehlgeschlagen ("+r.status+")"); loadHistory(); };
 
+  // Auto-Resume: läuft gerade ein Workflow (auch aus anderer Sitzung/Tab)?
+  // Dann live dranhängen, damit die Agentenkarten sofort den Status zeigen.
+  async function resumeRunning(){
+    try{
+      const r=await H("/api/v1/workflows"); if(!r.ok) return;
+      const list=await r.json();
+      const run=list.filter(w=>!TERMINAL.has(w.state))
+                    .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))[0];
+      if(!run) return;
+      curWid=run.workflow_id; cur=run.state;
+      $("wfbar").style.display="block"; $("stop").style.display="";
+      $("livehint").className="live"; $("livehint").textContent="● live";
+      wfStart=new Date(run.created_at).getTime();
+      if(timer)clearInterval(timer);
+      timer=setInterval(()=>{tickTimers();if(!TERMINAL.has(cur))$("wftime").textContent=mmss(Date.now()-wfStart);},500);
+      watch(run.workflow_id);
+    }catch(e){}
+  }
+
   loadHistory();
+  resumeRunning();
 </script>
 </body>
 </html>"""

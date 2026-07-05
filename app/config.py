@@ -163,6 +163,35 @@ class Settings(BaseSettings):
     model_prices: dict[str, Any] = {}
 
     # ──────────────────────────────────────────────
+    #  Workflow-Ausführung / Skalierung
+    # ──────────────────────────────────────────────
+    # inprocess = Hintergrund-Task im Web-Prozess (1 Worker; Default, kein Redis).
+    # queue     = Ausführung an einen separaten Arq/Redis-Worker delegieren
+    #             (horizontal skalierbar; benötigt REDIS_URL + laufenden Worker).
+    workflow_backend: str = "inprocess"
+    redis_url: str = "redis://localhost:6379/0"
+
+    # ──────────────────────────────────────────────
+    #  Phase 2: Tool-Ausführung / Sandbox
+    # ──────────────────────────────────────────────
+    # Erzeugte Dateien: harte Limits gegen Disk-Fill / Missbrauch.
+    max_generated_file_bytes: int = 1_000_000  # 1 MB je Datei
+    max_generated_files: int = 500  # je Workflow
+    # Klar binäre/ausführbare Endungen werden nie geschrieben (Defense-in-Depth;
+    # das Verzeichnis wird ohnehin nie automatisch ausgeführt).
+    blocked_file_extensions: list[str] = [
+        ".exe", ".dll", ".so", ".dylib", ".bin", ".msi", ".scr", ".com", ".o", ".a",
+    ]
+    # Command-Execution (git/gh/pytest ...): NUR Kommandos auf der Allowlist,
+    # im Sandbox-Verzeichnis, mit Timeout. Standard AUS (Phase-1-sicher).
+    enable_command_execution: bool = False
+    command_allowlist: list[str] = ["git", "gh", "python", "pytest", "npm", "node"]
+    command_timeout_seconds: int = 120
+    # Human-in-the-Loop: privilegierte Aktionen müssen vor Ausführung per
+    # Admin-Endpoint freigegeben werden.
+    require_action_approval: bool = True
+
+    # ──────────────────────────────────────────────
     #  Abgeleitete Helfer / Produktions-Sicherheitscheck
     # ──────────────────────────────────────────────
     @property
