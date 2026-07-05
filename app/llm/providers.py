@@ -8,13 +8,66 @@ Provider unterschiedlichen ``base_url`` und ``api_key`` aus.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import BaseMessage
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from loguru import logger
 
 from app.config import settings
+
+# Globaler Semaphor: serialisiert LLM-Aufrufe. Lokale Backends (LM Studio/Ollama)
+# bedienen i. d. R. nur EIN Modell gleichzeitig – parallele Requests führen zu
+# „Model unloaded"/Timeout-Churn. Bei Cloud-Providern kann die Grenze höher sein.
+_llm_semaphore: asyncio.Semaphore | None = None
+
+
+def _get_semaphore() -> asyncio.Semaphore:
+    global _llm_semaphore
+    if _llm_semaphore is None:
+        _llm_semaphore = asyncio.Semaphore(max(1, int(getattr(settings, "llm_max_concurrency", 1))))
+    return _llm_semaphore
+
+
+# Fehlertexte, die auf ein transientes Provider-Problem hindeuten (Retry sinnvoll).
+_TRANSIENT_MARKERS = (
+    "model unloaded", "model not found", "failed to load model", "loading",
+    "connection", "timeout", "temporarily", "503", "502", "429", "overloaded",
+)
+
+
+async def robust_ainvoke(
+    llm: BaseChatModel,
+    messages: list[BaseMessage],
+    *,
+    retries: int | None = None,
+    base_delay: float = 2.0,
+):
+    """LLM-Aufruf, serialisiert (Semaphor) + Retry mit Backoff bei transienten
+    Fehlern (v. a. LM Studios „Model unloaded", das beim nächsten Request neu
+    lädt). So laufen Agenten auch bei JIT-Modell-Verwaltung zuverlässig durch.
+    """
+    attempts = retries if retries is not None else max(1, int(getattr(settings, "llm_retries", 4)))
+    last_exc: Exception | None = None
+    async with _get_semaphore():
+        for attempt in range(1, attempts + 1):
+            try:
+                return await llm.ainvoke(messages)
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                msg = str(exc).lower()
+                transient = any(m in msg for m in _TRANSIENT_MARKERS)
+                if not transient or attempt == attempts:
+                    raise
+                delay = base_delay * attempt
+                logger.warning(
+                    f"LLM transient ({attempt}/{attempts}): {str(exc)[:80]} – warte {delay:.0f}s"
+                )
+                await asyncio.sleep(delay)
+    assert last_exc is not None
+    raise last_exc
 
 # Bekannte Provider-Namen
 OPENAI = "openai"

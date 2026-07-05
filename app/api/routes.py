@@ -113,6 +113,33 @@ async def list_workflows() -> list[WorkflowStatus]:
     return await manager.list_workflows()
 
 
+@router.post(
+    "/workflows/stop-all",
+    summary="Alle laufenden Workflows sofort abbrechen (Not-Stop)",
+    description="Bricht ALLE laufenden Workflows ab (unterbricht auch die LM-Studio-Generierung).",
+)
+async def stop_all_workflows() -> dict[str, Any]:
+    """Not-Stop: alle laufenden Workflows abbrechen."""
+    cancelled = await get_orchestrator().cancel_all()
+    return {"status": "stopped", "cancelled": cancelled}
+
+
+@router.post(
+    "/workflows/{workflow_id}/cancel",
+    summary="Workflow abbrechen (Stop)",
+    description="Bricht einen laufenden Workflow sofort ab (unterbricht den LM-Studio-Request).",
+)
+async def cancel_workflow(workflow_id: str) -> dict[str, Any]:
+    """Einen laufenden Workflow sofort stoppen."""
+    ok = await get_orchestrator().cancel_workflow(workflow_id)
+    if not ok:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Workflow {workflow_id} nicht gefunden.",
+        )
+    return {"status": "cancelled", "workflow_id": workflow_id}
+
+
 # ══════════════════════════════════════════════
 #  Agents
 # ══════════════════════════════════════════════

@@ -268,7 +268,8 @@ _HTML = r"""<!doctype html>
       <div class="wftop">
         <span class="state" id="wfstate">–</span>
         <span id="wftitle"></span>
-        <span class="wfstat"><span class="mono" id="wfcount">0/0</span><span class="mono" id="wftime">00:00</span></span>
+        <span class="wfstat"><span class="mono" id="wfcount">0/0</span><span class="mono" id="wftime">00:00</span>
+          <button class="btn ghost sm" id="stop" style="color:var(--fail);border-color:var(--fail);display:none">⛔ Stop</button></span>
       </div>
       <div class="bar"><i id="wffill"></i></div>
     </div>
@@ -332,9 +333,16 @@ _HTML = r"""<!doctype html>
     else if(started[a.role]&&ended[a.role])tm.textContent='⏱ '+mmss(ended[a.role]-started[a.role]);}}
 
   // ---- Workflow starten & live verfolgen ----
-  let poll=null,timer=null,wfStart=0,cur="planning";
+  let poll=null,timer=null,wfStart=0,cur="planning",curWid=null;
   const TERMINAL=new Set(["completed","failed","cancelled"]);
-  function resetBtn(){$("start").disabled=false;$("start").textContent="Workflow starten →";}
+  function resetBtn(){$("start").disabled=false;$("start").textContent="Workflow starten →";$("stop").style.display="none";}
+  async function stopWorkflow(){
+    if(!curWid){return;}
+    $("stop").disabled=true;$("stop").textContent="stoppt …";
+    try{ await H("/api/v1/workflows/"+curWid+"/cancel",{method:"POST"}); toast("Workflow wird abgebrochen …"); }
+    catch(e){ toast("Stop fehlgeschlagen: "+e); }
+    $("stop").disabled=false;$("stop").textContent="⛔ Stop";
+  }
   async function start(){
     const title=$("title").value.trim(),desc=$("desc").value.trim();
     if(title.length<3||desc.length<10){toast("Bitte Titel (≥3 Zeichen) und Beschreibung (≥10 Zeichen) angeben.");return;}
@@ -346,6 +354,7 @@ _HTML = r"""<!doctype html>
         context:$("ctx").value.trim(),requirements:$("reqs").value.split(",").map(s=>s.trim()).filter(Boolean)})});
       if(!r.ok){toast("Start fehlgeschlagen: HTTP "+r.status);resetBtn();return;}
       const wf=await r.json();$("wfbar").style.display="block";
+      curWid=wf.workflow_id;$("stop").style.display="";
       $("livehint").className="live";$("livehint").textContent="● live";wfStart=Date.now();
       if(timer)clearInterval(timer);
       timer=setInterval(()=>{tickTimers();if(!TERMINAL.has(cur))$("wftime").textContent=mmss(Date.now()-wfStart);},500);
@@ -402,6 +411,7 @@ _HTML = r"""<!doctype html>
   let tT=null; function toast(m){const t=$("toast");t.textContent=m;t.classList.add("show");if(tT)clearTimeout(tT);tT=setTimeout(()=>t.classList.remove("show"),4200);}
 
   $("start").onclick=start;
+  $("stop").onclick=stopWorkflow;
   $("demo").onclick=()=>{$("title").value="Todo-App mit Authentifizierung";
     $("desc").value="Web-App: Nutzer registrieren/einloggen und verwalten persönliche Todo-Listen (CRUD). REST-API-Backend, einfaches Frontend, persistente Speicherung.";
     $("ctx").value="Kleines Team, Python/FastAPI + React, Docker.";$("reqs").value="Registrierung/Login, Todo CRUD, REST-API, Persistenz";};

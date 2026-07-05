@@ -12,7 +12,7 @@ from datetime import datetime
 from loguru import logger
 
 from app.db.workflow_repository import get_workflow_repository
-from app.models.enums import WorkflowState
+from app.models.enums import TaskState, WorkflowState
 from app.models.schemas import Task, Workflow, WorkflowRequest, WorkflowStatus
 
 
@@ -124,6 +124,31 @@ class WorkflowManager:
     async def list_workflows(self) -> list[WorkflowStatus]:
         await self._ensure_loaded()
         return [s for wid in list(self._workflows) if (s := await self.get_workflow_status(wid))]
+
+    async def recover_interrupted(self) -> int:
+        """Beim Start: Workflows, die in einem laufenden Zustand „eingefroren"
+        sind (Server-Neustart killte ihren Hintergrund-Task), als fehlgeschlagen
+        markieren – sonst hängen sie im Dashboard ewig auf „läuft".
+        """
+        await self._ensure_loaded()
+        running = (WorkflowState.CREATED, WorkflowState.PLANNING,
+                   WorkflowState.IN_PROGRESS, WorkflowState.WAITING_FOR_AGENTS)
+        open_states = (TaskState.PENDING, TaskState.ASSIGNED, TaskState.IN_PROGRESS)
+        count = 0
+        for wf in self._workflows.values():
+            if wf.state in running:
+                wf.state = WorkflowState.FAILED
+                wf.completed_at = datetime.utcnow()
+                for t in wf.tasks:
+                    if t.state in open_states:
+                        t.state = TaskState.FAILED
+                        t.output_data = {**(t.output_data or {}),
+                                         "error": "Unterbrochen (Server-Neustart)"}
+                await self._persist(wf)
+                count += 1
+        if count:
+            logger.warning(f"  ⚠ {count} unterbrochene(n) Workflow(s) als fehlgeschlagen markiert")
+        return count
 
     async def reset(self) -> None:
         count = len(self._workflows)

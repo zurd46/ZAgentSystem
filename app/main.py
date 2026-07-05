@@ -45,6 +45,13 @@ async def lifespan(app: FastAPI):
     AgentRegistry.initialize()
     logger.info(f"  ✓ Agent Registry ({len(AgentRegistry.list_agents())} Agenten)")
 
+    # Unterbrochene Workflows (durch vorherigen Neustart eingefroren) bereinigen.
+    try:
+        from app.orchestration.workflow import get_workflow_manager
+        await get_workflow_manager().recover_interrupted()
+    except Exception as exc:
+        logger.warning(f"  ⚠ Recovery unterbrochener Workflows fehlgeschlagen: {exc}")
+
     logger.info("  ✓ API gesichert mit X-API-Key Header")
     logger.info("═" * 50)
     logger.info("  ZAgentSystem bereit")

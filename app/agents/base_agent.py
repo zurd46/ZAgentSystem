@@ -12,7 +12,7 @@ from loguru import logger
 from app.communication.bus import get_communication_bus
 from app.communication.status import get_status_tracker
 from app.config import settings
-from app.llm import build_chat_model
+from app.llm import build_chat_model, robust_ainvoke
 from app.models.enums import AgentRole, TaskState
 from app.models.schemas import AgentMessage, AgentStatus, Task
 from app.rag.engine import get_rag_engine
@@ -137,7 +137,7 @@ class BaseAgent(ABC):
             )
         )
 
-        response = await self.llm.ainvoke(messages)
+        response = await robust_ainvoke(self.llm, messages)
         return response.content
 
     async def report_status(

@@ -112,6 +112,12 @@ class Settings(BaseSettings):
     agent_temperature: float = 0.2
     agent_max_tokens: int = 4096
 
+    # Max. gleichzeitige LLM-Aufrufe. Lokale Backends (LM Studio/Ollama) bedienen
+    # nur EIN Modell -> 1 serialisiert und verhindert „Model unloaded"-Churn.
+    llm_max_concurrency: int = 1
+    # Retries bei transienten LLM-Fehlern (z. B. „Model unloaded" während JIT-Reload).
+    llm_retries: int = 4
+
     # Per-Agent-Overrides: Rolle -> {provider?, model?, temperature?, max_tokens?}
     # Als JSON in der Umgebungsvariable AGENT_OVERRIDES setzen, z. B.:
     #   AGENT_OVERRIDES={"architect":{"provider":"openrouter","model":"anthropic/claude-3.5-sonnet"},

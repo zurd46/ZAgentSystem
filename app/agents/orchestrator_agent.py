@@ -10,6 +10,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from loguru import logger
 
 from app.agents.base_agent import BaseAgent
+from app.llm import robust_ainvoke
 from app.models.enums import AgentRole, TaskState
 from app.models.schemas import Task, Workflow
 
@@ -94,7 +95,7 @@ Antworte AUSSCHLIESSLICH mit einem gültigen JSON-Array. Keine Erklärungen, kei
             ),
         ]
 
-        response = await self.llm.ainvoke(messages)
+        response = await robust_ainvoke(self.llm, messages)
         content = response.content.strip()
 
         json_match = re.search(r"\[[\s\S]*\]", content)

@@ -6,6 +6,7 @@ from .providers import (
     build_chat_model,
     build_embeddings,
     resolve_provider,
+    robust_ainvoke,
 )
 
 __all__ = [
@@ -14,4 +15,5 @@ __all__ = [
     "build_chat_model",
     "build_embeddings",
     "resolve_provider",
+    "robust_ainvoke",
 ]

@@ -35,7 +35,8 @@ class WorkflowOrchestrator:
         self._planner = Planner()
         self._status_tracker = get_status_tracker()
         self._rag_engine = get_rag_engine()
-        self._bg_tasks: set[asyncio.Task] = set()
+        # Hintergrund-Tasks je Workflow-ID -> ermöglicht gezielten Abbruch (Stop).
+        self._bg_tasks: dict[str, asyncio.Task] = {}
         AgentRegistry.initialize()
 
     async def start_workflow(self, request: WorkflowRequest) -> Workflow:
@@ -52,12 +53,44 @@ class WorkflowOrchestrator:
             workflow.workflow_id, WorkflowState.PLANNING
         )
 
-        # Hintergrund-Task; Referenz halten, damit er nicht vom GC beendet wird.
-        bg = asyncio.create_task(self._run_workflow(workflow.workflow_id, request))
-        self._bg_tasks.add(bg)
-        bg.add_done_callback(self._bg_tasks.discard)
+        # Hintergrund-Task; Referenz je Workflow halten (GC-Schutz + Abbruch).
+        wid = workflow.workflow_id
+        bg = asyncio.create_task(self._run_workflow(wid, request))
+        self._bg_tasks[wid] = bg
+        bg.add_done_callback(lambda _t, k=wid: self._bg_tasks.pop(k, None))
 
-        return await self._workflow_manager.get_workflow(workflow.workflow_id) or workflow
+        return await self._workflow_manager.get_workflow(wid) or workflow
+
+    async def cancel_workflow(self, workflow_id: str) -> bool:
+        """Bricht einen laufenden Workflow SOFORT ab.
+
+        Cancelt den Hintergrund-Task (unterbricht auch den laufenden LLM-Request
+        an LM Studio, da die HTTP-Verbindung geschlossen wird) und markiert den
+        Workflow sowie alle offenen Tasks als CANCELLED.
+        Gibt True zurück, wenn der Workflow existierte.
+        """
+        task = self._bg_tasks.pop(workflow_id, None)
+        if task and not task.done():
+            task.cancel()
+            logger.warning(f"  ⛔ Workflow {workflow_id[:8]} abgebrochen (Stop)")
+
+        wf = await self._workflow_manager.get_workflow(workflow_id)
+        if wf is None:
+            return False
+        for t in wf.tasks:
+            if t.state in (TaskState.PENDING, TaskState.ASSIGNED, TaskState.IN_PROGRESS):
+                t.state = TaskState.CANCELLED
+                await self._workflow_manager.update_task(workflow_id, t)
+        await self._workflow_manager.update_workflow_state(workflow_id, WorkflowState.CANCELLED)
+        return True
+
+    async def cancel_all(self) -> int:
+        """Bricht ALLE laufenden Workflows sofort ab (Not-Stop)."""
+        ids = list(self._bg_tasks.keys())
+        for wid in ids:
+            await self.cancel_workflow(wid)
+        logger.warning(f"  ⛔ Not-Stop: {len(ids)} Workflow(s) abgebrochen")
+        return len(ids)
 
     async def _run_workflow(self, workflow_id: str, request: WorkflowRequest) -> None:
         """Planung + level-weise Ausführung eines Workflows (im Hintergrund)."""
