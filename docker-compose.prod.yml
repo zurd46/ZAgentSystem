@@ -26,6 +26,19 @@ services:
       retries: 10
     # Kein Port-Mapping nach außen: DB nur im internen Netz erreichbar.
 
+  redis:
+    image: redis:7-alpine
+    container_name: zagent-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   api:
     build:
       context: .
@@ -33,9 +46,13 @@ services:
     image: zagent-api:latest
     container_name: zagent-api
     restart: unless-stopped
-    environment:
+    environment: &api_env
       ENVIRONMENT: production
       DATABASE_URL: postgresql+psycopg2://zagent:${POSTGRES_PASSWORD}@postgres:5432/zagentsystem
+      REDIS_URL: redis://redis:6379/0
+      # Für horizontale Skalierung auf "queue" setzen (dann werden Läufe an den
+      # worker-Dienst delegiert; mehrere Worker/Replicas möglich).
+      WORKFLOW_BACKEND: ${WORKFLOW_BACKEND:-inprocess}
       API_KEY: ${API_KEY:?API_KEY muss gesetzt sein}
       ADMIN_API_KEY: ${ADMIN_API_KEY:?ADMIN_API_KEY muss gesetzt sein}
       CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS-Allowlist muss gesetzt sein}
@@ -49,6 +66,23 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Workflow-Worker (nur bei WORKFLOW_BACKEND=queue aktiv). Für mehr Durchsatz:
+  #   docker compose -f docker-compose.prod.yml up -d --scale worker=3
+  worker:
+    image: zagent-api:latest
+    restart: unless-stopped
+    environment:
+      <<: *api_env
+    command: ["arq", "app.worker.WorkerSettings"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
 volumes:
   pgdata:
+  redisdata:

@@ -473,5 +473,5 @@ async def get_communication_history(
     from app.communication.bus import get_communication_bus
 
     bus = get_communication_bus()
-    messages = bus.get_history(workflow_id=workflow_id, role=role, limit=limit)
+    messages = await bus.get_history_async(workflow_id=workflow_id, role=role, limit=limit)
     return [m.model_dump() for m in messages]

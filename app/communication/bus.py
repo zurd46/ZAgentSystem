@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 from loguru import logger
 
 from app.models.enums import AgentRole
 from app.models.schemas import AgentMessage
+
+# Redis-Key für die prozessübergreifende Nachrichten-History (Queue-Backend).
+_REDIS_HISTORY_KEY = "zagent:bus:history"
 
 
 class CommunicationBus:
@@ -23,6 +27,7 @@ class CommunicationBus:
         self._history.append(message)
         if len(self._history) > self._max_history:
             self._history = self._history[-self._max_history:]
+        await self._persist_to_redis(message)
 
         if message.recipient_role:
             for cb in self._subscribers.get(message.recipient_role, []):
@@ -49,7 +54,50 @@ class CommunicationBus:
         await self.send(msg)
 
     def get_history(self, workflow_id: str | None = None, role: AgentRole | None = None, limit: int = 50) -> list[AgentMessage]:
-        msgs = self._history
+        return self._filter(self._history, workflow_id, role, limit)
+
+    async def get_history_async(
+        self, workflow_id: str | None = None, role: AgentRole | None = None, limit: int = 50
+    ) -> list[AgentMessage]:
+        """History abrufen – im Queue-Backend aus Redis (prozessübergreifend),
+        sonst aus dem lokalen In-Memory-Puffer."""
+        from app.queue.redis_queue import queue_enabled
+
+        if queue_enabled():
+            try:
+                from app.queue.redis_queue import get_redis
+
+                r = await get_redis()
+                if r is not None:
+                    raw = await r.lrange(_REDIS_HISTORY_KEY, 0, self._max_history - 1)
+                    # lpush -> neueste zuerst; wieder chronologisch ordnen.
+                    msgs = [AgentMessage.model_validate(json.loads(x)) for x in reversed(raw)]
+                    return self._filter(msgs, workflow_id, role, limit)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(f"Bus-History aus Redis fehlgeschlagen: {exc}")
+        return self._filter(self._history, workflow_id, role, limit)
+
+    async def _persist_to_redis(self, message: AgentMessage) -> None:
+        """History best-effort nach Redis spiegeln (nur Queue-Backend)."""
+        from app.queue.redis_queue import queue_enabled
+
+        if not queue_enabled():
+            return
+        try:
+            from app.queue.redis_queue import get_redis
+
+            r = await get_redis()
+            if r is None:
+                return
+            await r.lpush(_REDIS_HISTORY_KEY, json.dumps(message.model_dump(mode="json")))
+            await r.ltrim(_REDIS_HISTORY_KEY, 0, self._max_history - 1)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug(f"Bus-History nach Redis fehlgeschlagen: {exc}")
+
+    @staticmethod
+    def _filter(
+        msgs: list[AgentMessage], workflow_id: str | None, role: AgentRole | None, limit: int
+    ) -> list[AgentMessage]:
         if workflow_id:
             msgs = [m for m in msgs if m.workflow_id == workflow_id]
         if role:

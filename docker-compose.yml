@@ -18,6 +18,18 @@ services:
       timeout: 5s
       retries: 5
 
+  # Nur für WORKFLOW_BACKEND=queue nötig (horizontale Skalierung).
+  redis:
+    image: redis:7-alpine
+    container_name: zagent-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   api:
     build:
       context: .
@@ -27,15 +39,38 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql+psycopg2://zagent:zagent@postgres:5432/zagentsystem
+      REDIS_URL: redis://redis:6379/0
     ports:
       - "8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
       - ./app:/app/app
     command: >
       sh -c "uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+
+  # Workflow-Worker: verarbeitet Jobs aus der Queue. Nur relevant, wenn
+  # WORKFLOW_BACKEND=queue gesetzt ist (sonst idle). Beliebig hochskalierbar.
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg2://zagent:zagent@postgres:5432/zagentsystem
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./app:/app/app
+    command: ["arq", "app.worker.WorkerSettings"]
 
 volumes:
   pgdata:

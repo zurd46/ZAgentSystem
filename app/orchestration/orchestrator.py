@@ -52,10 +52,24 @@ class WorkflowOrchestrator:
         await self._workflow_manager.update_workflow_state(
             workflow.workflow_id, WorkflowState.PLANNING
         )
-
-        # Hintergrund-Task; Referenz je Workflow halten (GC-Schutz + Abbruch).
         wid = workflow.workflow_id
-        bg = asyncio.create_task(self._run_workflow(wid, request))
+
+        if (settings.workflow_backend or "").strip().lower() == "queue":
+            # Ausführung an einen separaten Arq/Redis-Worker delegieren
+            # (horizontal skalierbar). Fällt Redis aus, degradiert es auf den
+            # In-Process-Pfad, damit der Request nicht scheitert.
+            try:
+                from app.queue.redis_queue import enqueue_workflow
+
+                await enqueue_workflow(wid)
+                return await self._workflow_manager.get_workflow(wid) or workflow
+            except Exception as exc:
+                logger.warning(
+                    f"Queue nicht erreichbar ({exc}) – führe {wid[:8]} in-process aus"
+                )
+
+        # In-Process: Hintergrund-Task; Referenz je Workflow halten (GC + Abbruch).
+        bg = asyncio.create_task(self.run_workflow_now(wid))
         self._bg_tasks[wid] = bg
         bg.add_done_callback(lambda _t, k=wid: self._bg_tasks.pop(k, None))
 
@@ -93,7 +107,15 @@ class WorkflowOrchestrator:
         return len(ids)
 
     async def reconcile_orphaned_workflows(self) -> int:
-        """Beim Start unterbrochene Workflows bereinigen (siehe WorkflowManager)."""
+        """Beim Start unterbrochene Workflows bereinigen (siehe WorkflowManager).
+
+        Nur im In-Process-Backend: dort kennt der Web-Prozess alle laufenden
+        Workflows. Im Queue-Backend laufen sie in separaten Workern – der
+        Web-Prozess darf sie nicht als verwaist markieren (das erledigt der
+        Worker/die Job-Retry-Semantik von Arq).
+        """
+        if (settings.workflow_backend or "").strip().lower() == "queue":
+            return 0
         return await self._workflow_manager.reconcile_orphaned(set(self._bg_tasks.keys()))
 
     async def shutdown(self, grace_seconds: float = 5.0) -> None:
@@ -115,8 +137,13 @@ class WorkflowOrchestrator:
         # Nach dem Abbruch nicht-terminale, nicht mehr aktive Workflows aufräumen.
         await self._workflow_manager.reconcile_orphaned(set(self._bg_tasks.keys()))
 
-    async def _run_workflow(self, workflow_id: str, request: WorkflowRequest) -> None:
-        """Planung + level-weise Ausführung eines Workflows (im Hintergrund)."""
+    async def run_workflow_now(self, workflow_id: str) -> None:
+        """Planung + level-weise Ausführung eines Workflows.
+
+        Wird sowohl vom In-Process-Hintergrund-Task als auch vom Arq-Worker
+        aufgerufen. Der Ausführungskontext wird aus ``workflow.metadata``
+        rekonstruiert (der Worker hat kein WorkflowRequest-Objekt).
+        """
         try:
             try:
                 await self._rag_engine.initialize()
@@ -128,6 +155,8 @@ class WorkflowOrchestrator:
                 logger.error(f"Workflow {workflow_id} nicht gefunden – Abbruch")
                 return
 
+            context = (workflow.metadata or {}).get("context", "")
+
             # Planung durch OrchestratorAgent (mit Retry + Lernen)
             orchestrator = AgentRegistry.get_orchestrator()
             planning_task = Task(
@@ -138,7 +167,7 @@ class WorkflowOrchestrator:
                 input_data={
                     "title": workflow.title,
                     "description": workflow.description,
-                    "context": request.context,
+                    "context": context,
                 },
             )
             await self._workflow_manager.add_task(workflow_id, planning_task)
@@ -262,9 +291,14 @@ class WorkflowOrchestrator:
             if summary:
                 parts.append(f"### {ct.title} ({ct.assigned_role.value})\n{summary[:500]}")
             else:
-                rag = await self._rag_engine.query_for_agent(query=f"Ergebnis von {ct.title}", agent_role=ct.assigned_role, top_k=2)
-                if "no relevant context" not in rag.lower():
-                    parts.append(f"### {ct.title}\n{rag[:500]}")
+                # RAG-Fallback robust kapseln: ein DB-/RAG-Ausfall darf den
+                # Workflow NICHT abbrechen – dann eben ohne diesen Kontext weiter.
+                try:
+                    rag = await self._rag_engine.query_for_agent(query=f"Ergebnis von {ct.title}", agent_role=ct.assigned_role, top_k=2)
+                    if "no relevant context" not in rag.lower():
+                        parts.append(f"### {ct.title}\n{rag[:500]}")
+                except Exception as exc:
+                    logger.warning(f"Kontext-Sammlung (RAG) übersprungen (degraded): {exc}")
         return "\n\n".join(parts) if parts else None
 
 

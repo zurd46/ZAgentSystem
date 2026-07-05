@@ -11,6 +11,7 @@ from datetime import datetime
 
 from loguru import logger
 
+from app.config import settings
 from app.db.workflow_repository import get_workflow_repository
 from app.models.enums import TaskState, WorkflowState
 from app.models.schemas import Task, Workflow, WorkflowRequest, WorkflowStatus
@@ -36,6 +37,13 @@ class WorkflowManager:
         self._workflows: dict[str, Workflow] = {}
         self._repo = get_workflow_repository()
         self._loaded = False
+
+    @property
+    def _cross_process(self) -> bool:
+        """Im Queue-Backend laufen Web- und Worker-Prozess getrennt; dann ist
+        Postgres die Quelle der Wahrheit und Reads dürfen nicht aus einem
+        veralteten In-Memory-Cache kommen."""
+        return (settings.workflow_backend or "").strip().lower() == "queue"
 
     async def _ensure_loaded(self) -> None:
         """Einmalig persistierte Workflows in den Cache laden (best-effort)."""
@@ -78,6 +86,18 @@ class WorkflowManager:
 
     async def get_workflow(self, workflow_id: str) -> Workflow | None:
         await self._ensure_loaded()
+        # Queue-Backend: immer frisch aus der DB laden (Worker schreibt dort).
+        if self._cross_process:
+            data = await self._repo.get(workflow_id)
+            if data:
+                try:
+                    wf = Workflow.model_validate(data)
+                    self._workflows[workflow_id] = wf
+                    return wf
+                except Exception as exc:
+                    logger.warning(f"Workflow {workflow_id[:8]} nicht ladbar: {exc}")
+            return self._workflows.get(workflow_id)
+
         wf = self._workflows.get(workflow_id)
         if wf is None:
             data = await self._repo.get(workflow_id)
@@ -138,6 +158,16 @@ class WorkflowManager:
 
     async def list_workflows(self) -> list[WorkflowStatus]:
         await self._ensure_loaded()
+        # Queue-Backend: aktuelle Liste frisch aus der DB (andere Prozesse
+        # schreiben dort), damit keine Workflows fehlen/veraltet sind.
+        if self._cross_process:
+            self._workflows.clear()
+            for data in await self._repo.all():
+                try:
+                    wf = Workflow.model_validate(data)
+                    self._workflows[wf.workflow_id] = wf
+                except Exception as exc:
+                    logger.warning(f"Persistierter Workflow nicht ladbar: {exc}")
         return [s for wid in list(self._workflows) if (s := await self.get_workflow_status(wid))]
 
     async def recover_interrupted(self) -> int:
