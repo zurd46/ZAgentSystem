@@ -117,7 +117,8 @@ class WorkflowOrchestrator:
 
     async def _execute_task(self, task: Task, agent: BaseAgent, context: str | None = None) -> Task:
         try:
-            return await asyncio.wait_for(agent.execute(task, context=context), timeout=settings.default_timeout_seconds)
+            # agent.run() = Ausführung mit automatischem Retry + Lernen aus Fehlern
+            return await asyncio.wait_for(agent.run(task, context=context), timeout=settings.default_timeout_seconds)
         except asyncio.TimeoutError:
             task.state = TaskState.FAILED
             task.output_data = {"error": "Timeout"}
@@ -130,7 +131,7 @@ class WorkflowOrchestrator:
         parts = []
         for ct in completed:
             out = ct.output_data or {}
-            summary = next((v for v in [out.get(k) for k in ["summary", "analysis", "architecture", "backend", "frontend", "database", "devops", "qa", "security"]] if isinstance(v, str) and len(v) > 20), None)
+            summary = next((v for v in [out.get(k) for k in ["summary", "analysis", "architecture", "backend", "frontend", "database", "devops", "qa", "security", "documentation", "github"]] if isinstance(v, str) and len(v) > 20), None)
             if summary:
                 parts.append(f"### {ct.title} ({ct.assigned_role.value})\n{summary[:500]}")
             else:

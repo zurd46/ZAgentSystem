@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Final
+from typing import Any, Final
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -111,6 +111,13 @@ class Settings(BaseSettings):
     # ──────────────────────────────────────────────
     agent_temperature: float = 0.2
     agent_max_tokens: int = 4096
+
+    # Per-Agent-Overrides: Rolle -> {provider?, model?, temperature?, max_tokens?}
+    # Als JSON in der Umgebungsvariable AGENT_OVERRIDES setzen, z. B.:
+    #   AGENT_OVERRIDES={"architect":{"provider":"openrouter","model":"anthropic/claude-3.5-sonnet"},
+    #                    "backend":{"provider":"ollama","model":"qwen2.5-coder"}}
+    # Leere/fehlende Felder fallen auf die globalen Defaults zurück.
+    agent_overrides: dict[str, dict[str, Any]] = {}
 
 
 settings = Settings()

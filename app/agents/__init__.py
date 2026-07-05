@@ -28,6 +28,7 @@ class AgentRegistry:
         from app.agents.qa_agent import QAAgent
         from app.agents.security_agent import SecurityAgent
         from app.agents.documentation_agent import DocumentationAgent
+        from app.agents.github_agent import GitHubAgent
         from app.agents.orchestrator_agent import OrchestratorAgent
 
         instances: list[BaseAgent] = [
@@ -40,6 +41,7 @@ class AgentRegistry:
             QAAgent(),
             SecurityAgent(),
             DocumentationAgent(),
+            GitHubAgent(),
             OrchestratorAgent(),
         ]
 

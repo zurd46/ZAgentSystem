@@ -54,9 +54,10 @@ spezialisierte Agenten und überwachst den Fortschritt.
 - `qa` – Teststrategie, Qualitätssicherung
 - `security` – Threat Modeling, Security-Review
 - `documentation` – Technische Dokumentation, ADRs
+- `github` – Commit-Messages, Pull-Request-Entwürfe, Changelog/Release Notes
 
 ## Typische Workflow-Reihenfolge:
-1. Requirements → Architect → (Frontend + Backend + Database parallel) → DevOps → QA & Security → Documentation
+1. Requirements → Architect → (Frontend + Backend + Database parallel) → DevOps → QA & Security → Documentation → GitHub
 
 ## Wichtige Hinweise:
 - Gib Tasks, die parallel laufen können, keine gegenseitigen Abhängigkeiten
@@ -84,7 +85,7 @@ Antworte AUSSCHLIESSLICH mit einem gültigen JSON-Array. Keine Erklärungen, kei
                     f"[{{\n"
                     f'  "title": "Task-Titel",\n'
                     f'  "description": "...",\n'
-                    f'  "assigned_role": "requirements|architect|frontend|backend|database|devops|qa|security|documentation",\n'
+                    f'  "assigned_role": "requirements|architect|frontend|backend|database|devops|qa|security|documentation|github",\n'
                     f'  "depends_on": ["Titel"],\n'
                     f'  "priority": 0-10,\n'
                     f'  "input_data": {{}}\n'
@@ -135,6 +136,7 @@ Antworte AUSSCHLIESSLICH mit einem gültigen JSON-Array. Keine Erklärungen, kei
             {"title": "Qualitätssicherung", "description": "Tests und Reviews", "assigned_role": "qa", "depends_on": ["Frontend-Design", "Backend-Implementierung", "Datenbank-Design"], "priority": 6, "input_data": {}},
             {"title": "Sicherheitsanalyse", "description": "Threat Modeling", "assigned_role": "security", "depends_on": ["Systemarchitektur entwerfen", "DevOps-Infrastruktur"], "priority": 6, "input_data": {}},
             {"title": "Dokumentation", "description": "Vollständige Projektdokumentation", "assigned_role": "documentation", "depends_on": ["Qualitätssicherung", "Sicherheitsanalyse"], "priority": 3, "input_data": {}},
+            {"title": "Commit- & PR-Entwürfe", "description": "Conventional-Commit-Messages, Pull-Request-Beschreibung und Changelog aus den Ergebnissen erstellen", "assigned_role": "github", "depends_on": ["Dokumentation"], "priority": 2, "input_data": {}},
         ]
 
     async def execute(self, task: Task, context: str | None = None) -> Task:

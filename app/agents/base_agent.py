@@ -11,6 +11,7 @@ from loguru import logger
 
 from app.communication.bus import get_communication_bus
 from app.communication.status import get_status_tracker
+from app.config import settings
 from app.llm import build_chat_model
 from app.models.enums import AgentRole, TaskState
 from app.models.schemas import AgentMessage, AgentStatus, Task
@@ -45,9 +46,12 @@ class BaseAgent(ABC):
 
     @property
     def llm(self) -> BaseChatModel:
-        """Lazy-Initialisierung des LLM über die Provider-Factory."""
+        """Lazy-Initialisierung des LLM über die Provider-Factory.
+
+        Nutzt Per-Agent-Overrides (Provider/Modell/Temperatur) anhand der Rolle.
+        """
         if self._llm is None:
-            self._llm = build_chat_model()
+            self._llm = build_chat_model(role=self.role.value)
         return self._llm
 
     async def retrieve_context(
@@ -216,6 +220,49 @@ class BaseAgent(ABC):
             content=content,
             metadata=metadata,
         )
+
+    @staticmethod
+    def _solution_summary(task: Task) -> str:
+        """Kurzfassung des Ergebnisses aus output_data (für Erfolgs-Lektionen)."""
+        for value in (task.output_data or {}).values():
+            if isinstance(value, str) and len(value) > 20:
+                return value[:600]
+        return "(kein Ergebnisdetail verfügbar)"
+
+    async def run(self, task: Task, context: str | None = None) -> Task:
+        """Führt die Aufgabe mit automatischem Retry aus (Self-Healing-Schleife).
+
+        Nach einem Fehlversuch ist die Lektion bereits gespeichert (via
+        report_status); der nächste Versuch profitiert automatisch davon, weil
+        think() die frische Lektion abruft und als Warnung einspeist. Gelingt
+        die Aufgabe nach vorherigem Fehlversuch, wird ein positives Erfolgs-
+        Muster gespeichert. Steuerung über settings.max_agent_retries.
+        """
+        attempts = max(1, settings.max_agent_retries)
+        result = task
+        for attempt in range(1, attempts + 1):
+            result = await self.execute(task, context=context)
+            if result.state != TaskState.FAILED:
+                if attempt > 1:
+                    try:
+                        await self._rag_engine.record_success(
+                            agent_role=self.role,
+                            task_title=task.title,
+                            task_description=task.description,
+                            solution_summary=self._solution_summary(result),
+                            attempts=attempt,
+                            workflow_id=task.workflow_id,
+                            task_id=task.task_id,
+                        )
+                    except Exception as exc:
+                        logger.warning(f"Erfolgs-Lektion konnte nicht gespeichert werden: {exc}")
+                return result
+            if attempt < attempts:
+                logger.info(
+                    f"[{self.role.value}] Versuch {attempt}/{attempts} fehlgeschlagen "
+                    f"-> Retry mit gelernter Lektion"
+                )
+        return result
 
     @abstractmethod
     async def execute(self, task: Task, context: str | None = None) -> Task:

@@ -18,6 +18,7 @@ class AgentRole(StrEnum):
     QA = "qa"
     SECURITY = "security"
     DOCUMENTATION = "documentation"
+    GITHUB = "github"
 
 
 class TaskState(StrEnum):

@@ -168,7 +168,7 @@ async def execute_agent_directly(
         rag = get_rag_engine()
         await rag.initialize()
 
-        result = await agent.execute(task)
+        result = await agent.run(task)  # run() = mit Retry + Lernen aus Fehlern
         return {
             "success": result.state.name == "COMPLETED",
             "task_id": result.task_id,
@@ -276,6 +276,42 @@ async def delete_document(document_id: str) -> dict[str, str]:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Löschen fehlgeschlagen: {exc}",
+        )
+
+
+# ══════════════════════════════════════════════
+#  Lessons / Lernen aus Fehlern
+# ══════════════════════════════════════════════
+
+
+@router.get(
+    "/lessons",
+    summary="Gelernte Lektionen abrufen",
+    description=(
+        "Listet die aus Fehlern (und Erfolgen) gelernten Lektionen aus der "
+        "semantischen DB. Optional nach Rolle und Outcome (failure/success) gefiltert."
+    ),
+)
+async def list_lessons(
+    role: AgentRole | None = Query(default=None, description="Nach Agenten-Rolle filtern"),
+    outcome: str | None = Query(default=None, description="'failure' oder 'success'"),
+    query: str = Query(default="Fehler Lektion Aufgabe Ergebnis Vorgehen", min_length=3),
+    limit: int = Query(default=50, ge=1, le=50),
+) -> dict[str, Any]:
+    """Gelernte Lektionen einsehen (Lern-Dashboard)."""
+    from app.rag.engine import get_rag_engine
+
+    engine = get_rag_engine()
+    try:
+        lessons = await engine.list_lessons(
+            agent_role=role, outcome=outcome, query=query, top_k=limit
+        )
+        return {"count": len(lessons), "lessons": lessons}
+    except Exception as exc:
+        logger.error(f"Lessons-Abruf fehlgeschlagen: {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Lessons konnten nicht geladen werden: {exc}",
         )
 
 

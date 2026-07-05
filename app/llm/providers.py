@@ -43,6 +43,14 @@ def _normalize(provider: str) -> str:
     return (provider or OPENAI).strip().lower()
 
 
+def agent_override(role: str | None) -> dict:
+    """Per-Agent-Override für eine Rolle (leeres Dict, wenn keiner gesetzt)."""
+    if not role:
+        return {}
+    overrides = getattr(settings, "agent_overrides", None) or {}
+    return overrides.get(str(role), {}) or {}
+
+
 def resolve_provider(provider: str | None = None) -> ProviderConfig:
     """Löst Provider-Name -> konkrete Verbindungsdaten auf.
 
@@ -127,11 +135,34 @@ def resolve_provider(provider: str | None = None) -> ProviderConfig:
 def build_chat_model(
     provider: str | None = None,
     *,
+    role: str | None = None,
     temperature: float | None = None,
     max_tokens: int | None = None,
 ) -> BaseChatModel:
-    """Baut das Chat-Modell für den konfigurierten (oder gewählten) Provider."""
-    cfg = resolve_provider(provider)
+    """Baut das Chat-Modell für einen Provider bzw. eine Agenten-Rolle.
+
+    Auflösungs-Reihenfolge (spezifisch schlägt allgemein):
+    1. explizite Funktionsargumente (``provider``/``temperature``/``max_tokens``)
+    2. Per-Agent-Override für ``role`` (provider/model/temperature/max_tokens)
+    3. globale Defaults des aktiven Providers
+    """
+    ov = agent_override(role)
+
+    # Provider: Argument > Rollen-Override > aktiver Provider (None -> aktiv).
+    chosen_provider = provider or ov.get("provider")
+    cfg = resolve_provider(chosen_provider)
+
+    model = ov.get("model") or cfg.chat_model
+    temp = (
+        temperature
+        if temperature is not None
+        else ov.get("temperature", settings.agent_temperature)
+    )
+    tokens = (
+        max_tokens
+        if max_tokens is not None
+        else ov.get("max_tokens", settings.agent_max_tokens)
+    )
 
     if not cfg.api_key:
         # Lokale Provider brauchen keinen echten Key; Cloud-Provider schon.
@@ -142,14 +173,14 @@ def build_chat_model(
             )
 
     logger.info(
-        f"Initialisiere Chat-Modell: provider={cfg.name} model={cfg.chat_model} "
-        f"base_url={cfg.base_url or 'openai-default'}"
+        f"Initialisiere Chat-Modell: role={role or '-'} provider={cfg.name} "
+        f"model={model} base_url={cfg.base_url or 'openai-default'}"
     )
 
     return ChatOpenAI(
-        model=cfg.chat_model,
-        temperature=settings.agent_temperature if temperature is None else temperature,
-        max_tokens=settings.agent_max_tokens if max_tokens is None else max_tokens,
+        model=model,
+        temperature=temp,
+        max_tokens=tokens,
         api_key=cfg.api_key or "not-needed",
         base_url=cfg.base_url,
     )
