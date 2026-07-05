@@ -87,10 +87,25 @@ class CodeWorkspace:
         return self.base / safe
 
     def write_files(self, workflow_id: str, files: list[tuple[str, str]]) -> list[str]:
-        """Schreibt Dateien pfadsicher; gibt die geschriebenen relativen Pfade zurück."""
+        """Schreibt Dateien pfadsicher; gibt die geschriebenen relativen Pfade zurück.
+
+        Härtung (gegen fehlerhafte/bösartige LLM-Ausgaben, z. B. via Prompt-
+        Injection): Pfad-Confinement, Endungs-Blocklist (keine Binaries/Exe),
+        max. Dateigröße und max. Dateizahl je Workflow.
+        """
         root = self.workflow_dir(workflow_id)
         written: list[str] = []
+        max_files = int(getattr(settings, "max_generated_files", 500))
+        max_bytes = int(getattr(settings, "max_generated_file_bytes", 1_000_000))
+        blocked = tuple(e.lower() for e in (getattr(settings, "blocked_file_extensions", []) or []))
+        existing = len(self.list_files(workflow_id))
+
         for rel, content in files:
+            if existing + len(written) >= max_files:
+                logger.warning(
+                    f"[workspace] Max. Dateizahl ({max_files}) erreicht – Rest verworfen"
+                )
+                break
             target = (root / rel).resolve()
             # Sicherheits-Check: Ziel muss innerhalb des Workflow-Verzeichnisses liegen.
             try:
@@ -98,8 +113,17 @@ class CodeWorkspace:
             except ValueError:
                 logger.warning(f"[workspace] Pfad außerhalb des Workspace verworfen: {rel}")
                 continue
+            if blocked and target.suffix.lower() in blocked:
+                logger.warning(f"[workspace] Blockierte Datei-Endung verworfen: {rel}")
+                continue
+            data = content.encode("utf-8")
+            if len(data) > max_bytes:
+                logger.warning(
+                    f"[workspace] Datei zu groß ({len(data)} > {max_bytes} B) verworfen: {rel}"
+                )
+                continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
+            target.write_bytes(data)
             written.append(rel)
         if written:
             logger.info(f"  ✓ {len(written)} Datei(en) geschrieben nach {root}")

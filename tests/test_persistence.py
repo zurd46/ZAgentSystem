@@ -94,10 +94,10 @@ async def test_start_workflow_returns_immediately() -> None:
 
     ran = asyncio.Event()
 
-    async def fake_run(workflow_id: str, request: WorkflowRequest) -> None:
+    async def fake_run(workflow_id: str) -> None:
         ran.set()
 
-    orch._run_workflow = fake_run  # schwere Ausführung durch No-op ersetzen
+    orch.run_workflow_now = fake_run  # schwere Ausführung durch No-op ersetzen
 
     wf = await orch.start_workflow(_request())
 

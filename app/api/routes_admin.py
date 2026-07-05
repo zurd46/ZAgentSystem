@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from loguru import logger
 
 from app.api.deps import verify_admin_api_key
@@ -73,3 +73,61 @@ async def get_config() -> dict[str, Any]:
 
     audit("admin.config.read", target="settings")
     return _mask_config(settings.model_dump())
+
+
+# ══════════════════════════════════════════════
+#  Phase 2: Approval-Gate (Human-in-the-Loop)
+# ══════════════════════════════════════════════
+
+
+@router.get(
+    "/approvals",
+    summary="Freigabepflichtige Aktionen auflisten",
+    description=(
+        "Listet privilegierte Aktionen (z. B. Command-Ausführungen), die auf "
+        "Admin-Freigabe warten. Optional nach Status gefiltert (pending/approved/rejected)."
+    ),
+)
+async def list_approvals(
+    status_filter: str | None = Query(default="pending", alias="status"),
+) -> dict[str, Any]:
+    from app.security.approval import get_approval_store
+
+    actions = get_approval_store().list(status=status_filter)
+    return {"count": len(actions), "actions": actions}
+
+
+@router.post(
+    "/approvals/{action_id}/approve",
+    summary="Aktion freigeben",
+    description="Gibt eine wartende privilegierte Aktion frei, sodass sie ausgeführt werden darf.",
+)
+async def approve_action(action_id: str) -> dict[str, Any]:
+    from app.security.approval import get_approval_store
+
+    action = get_approval_store().approve(action_id)
+    if action is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Aktion {action_id} nicht gefunden oder bereits entschieden.",
+        )
+    audit("admin.approval.approve", target=action_id, detail={"kind": action.kind})
+    return {"status": "approved", "action": action.as_dict()}
+
+
+@router.post(
+    "/approvals/{action_id}/reject",
+    summary="Aktion ablehnen",
+    description="Lehnt eine wartende privilegierte Aktion ab; sie wird nicht ausgeführt.",
+)
+async def reject_action(action_id: str) -> dict[str, Any]:
+    from app.security.approval import get_approval_store
+
+    action = get_approval_store().reject(action_id)
+    if action is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Aktion {action_id} nicht gefunden oder bereits entschieden.",
+        )
+    audit("admin.approval.reject", target=action_id, detail={"kind": action.kind})
+    return {"status": "rejected", "action": action.as_dict()}
