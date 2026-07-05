@@ -1,4 +1,4 @@
-"""Central configuration management using pydantic-settings."""
+"""Zentrale Konfiguration per pydantic-settings aus .env / Umgebungsvariablen."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Application settings loaded from environment variables / .env file."""
+    """Anwendungskonfiguration – lädt aus .env und Umgebungsvariablen."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -17,35 +17,48 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # --- OpenAI / LLM ---
+    # ──────────────────────────────────────────────
+    #  API Security
+    # ──────────────────────────────────────────────
+    api_key: str = "zk-dev-key-12345"
+    api_key_header: str = "X-API-Key"
+
+    # ──────────────────────────────────────────────
+    #  OpenAI / LLM
+    # ──────────────────────────────────────────────
     openai_api_key: str = ""
     openai_model: str = "gpt-4-turbo"
     openai_embedding_model: str = "text-embedding-3-small"
 
-    # --- Datenbank ---
+    # ──────────────────────────────────────────────
+    #  Datenbank
+    # ──────────────────────────────────────────────
     database_url: str = "postgresql+psycopg2://zagent:zagent@localhost:5432/zagentsystem"
-    database_host: str = "localhost"
-    database_port: int = 5432
-    database_name: str = "zagentsystem"
-    database_user: str = "zagent"
-    database_password: str = "zagent"
 
-    # --- RAG ---
+    # ──────────────────────────────────────────────
+    #  RAG
+    # ──────────────────────────────────────────────
     vector_dimension: int = 1536
     chunk_size: int = 1000
     chunk_overlap: int = 200
     top_k_results: int = 5
 
-    # --- Orchestrierung ---
+    # ──────────────────────────────────────────────
+    #  Orchestrierung
+    # ──────────────────────────────────────────────
     max_workflow_steps: int = 50
     default_timeout_seconds: int = 300
     max_agent_retries: int = 3
 
-    # --- Logging ---
+    # ──────────────────────────────────────────────
+    #  Logging
+    # ──────────────────────────────────────────────
     log_level: str = "INFO"
     log_format: str = "json"
 
-    # --- Agenten ---
+    # ──────────────────────────────────────────────
+    #  Agenten
+    # ──────────────────────────────────────────────
     agent_temperature: float = 0.2
     agent_max_tokens: int = 4096
 
