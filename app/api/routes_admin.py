@@ -19,18 +19,22 @@ router = APIRouter(
 @router.post(
     "/reset",
     summary="System zurücksetzen",
-    description="Löscht alle Workflows, den Kommunikationsverlauf und das RAG.",
+    description="Löscht alle Workflows, Status-Reports und den Kommunikationsverlauf.",
 )
 async def reset_system() -> dict[str, str]:
-    """Komplettes System zurücksetzen."""
+    """Komplettes System zurücksetzen (Workflows, Bus, StatusTracker)."""
     from app.orchestration.workflow import get_workflow_manager
     from app.communication.bus import get_communication_bus
+    from app.communication.status import get_status_tracker
 
     wm = get_workflow_manager()
     await wm.reset()
 
     bus = get_communication_bus()
     bus.reset()
+
+    tracker = get_status_tracker()
+    tracker.reset()
 
     logger.warning("System zurückgesetzt (Admin-Aktion)")
     return {"status": "success", "message": "System zurückgesetzt."}
@@ -46,8 +50,19 @@ async def get_config() -> dict[str, Any]:
     from app.config import settings
 
     config_dict = settings.model_dump()
-    if config_dict.get("openai_api_key"):
-        config_dict["openai_api_key"] = config_dict["openai_api_key"][:8] + "..."
-    if config_dict.get("api_key"):
-        config_dict["api_key"] = config_dict["api_key"][:8] + "..."
+
+    # Alle API-Keys maskieren
+    sensitive_keys = [
+        "api_key",
+        "openai_api_key",
+        "openrouter_api_key",
+        "together_api_key",
+        "lmstudio_api_key",
+        "ollama_api_key",
+        "llm_api_key",
+    ]
+    for key in sensitive_keys:
+        if config_dict.get(key):
+            config_dict[key] = config_dict[key][:8] + "..."
+
     return config_dict

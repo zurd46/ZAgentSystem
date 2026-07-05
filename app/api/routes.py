@@ -12,11 +12,16 @@ from app.models.enums import AgentRole
 from app.models.schemas import (
     AgentExecuteRequest,
     AgentListResponse,
+    AgentStatusResponse,
     HealthResponse,
+    RAGDocumentListResponse,
+    RAGIngestRequest,
+    RAGIngestResponse,
     RAGQuery,
     RAGResult,
     Task,
     Workflow,
+    WorkflowCancelResponse,
     WorkflowRequest,
     WorkflowStatus,
 )
@@ -112,6 +117,45 @@ async def list_workflows() -> list[WorkflowStatus]:
     return await manager.list_workflows()
 
 
+@router.post(
+    "/workflows/{workflow_id}/cancel",
+    response_model=WorkflowCancelResponse,
+    summary="Workflow abbrechen",
+    description="Bricht einen laufenden Workflow ab. Alle Pending-Tasks werden auf CANCELLED gesetzt.",
+)
+async def cancel_workflow(workflow_id: str) -> WorkflowCancelResponse:
+    """Workflow abbrechen."""
+    manager = get_workflow_manager()
+    wf = await manager.cancel_workflow(workflow_id)
+    if wf is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Workflow {workflow_id} nicht gefunden.",
+        )
+    return WorkflowCancelResponse(
+        workflow_id=workflow_id,
+        state=wf.state.value,
+        message="Workflow abgebrochen.",
+    )
+
+
+@router.delete(
+    "/workflows/{workflow_id}",
+    summary="Workflow löschen",
+    description="Löscht einen Workflow vollständig aus dem System.",
+)
+async def delete_workflow(workflow_id: str) -> dict[str, str]:
+    """Workflow löschen."""
+    manager = get_workflow_manager()
+    deleted = await manager.delete_workflow(workflow_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Workflow {workflow_id} nicht gefunden.",
+        )
+    return {"status": "success", "message": f"Workflow {workflow_id} gelöscht."}
+
+
 # ══════════════════════════════════════════════
 #  Agents
 # ══════════════════════════════════════════════
@@ -165,6 +209,7 @@ async def execute_agent_directly(
 
     try:
         from app.rag.engine import get_rag_engine
+
         rag = get_rag_engine()
         await rag.initialize()
 
@@ -181,6 +226,21 @@ async def execute_agent_directly(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Agent-Ausführung fehlgeschlagen: {exc}",
         )
+
+
+@router.get(
+    "/workflows/{workflow_id}/status",
+    response_model=AgentStatusResponse,
+    summary="Agent-Status-Reports für einen Workflow",
+    description="Liefert aggregierte Status-Reports aller Agenten für einen Workflow.",
+)
+async def get_workflow_agent_status(workflow_id: str) -> AgentStatusResponse:
+    """Aggregierten Agenten-Status für einen Workflow abrufen."""
+    from app.communication.status import get_status_tracker
+
+    tracker = get_status_tracker()
+    raw = tracker.get_workflow_status(workflow_id)
+    return AgentStatusResponse(**raw)
 
 
 # ══════════════════════════════════════════════
@@ -216,45 +276,54 @@ async def query_rag(query: RAGQuery) -> RAGResult:
 
 @router.post(
     "/rag/ingest",
+    response_model=RAGIngestResponse,
     summary="Dokument in RAG aufnehmen",
-    description="Nimmt ein Dokument in die Wissensdatenbank auf.",
+    description="Nimmt ein Dokument in die Wissensdatenbank auf (Body-basiert, kein Query-Param).",
 )
-async def ingest_document(
-    content: str = Query(..., min_length=10, description="Dokumenten-Inhalt"),
-    metadata_json: str | None = Query(default=None, description="Metadaten als JSON-String"),
-    document_id: str | None = Query(default=None, description="Optionale Dokumenten-ID"),
-) -> dict[str, Any]:
-    """Dokument in den Vektor-Store aufnehmen."""
-    import json
-
-    metadata = {}
-    if metadata_json:
-        try:
-            metadata = json.loads(metadata_json)
-        except json.JSONDecodeError:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="metadata_json muss gültiges JSON sein.",
-            )
-
+async def ingest_document(request: RAGIngestRequest) -> RAGIngestResponse:
+    """Dokument in den Vektor-Store aufnehmen (via Request-Body)."""
     from app.rag.engine import get_rag_engine
 
     engine = get_rag_engine()
     try:
         chunk_ids = await engine.ingest_document(
-            content=content, metadata=metadata, document_id=document_id
+            content=request.content,
+            metadata=request.metadata,
+            document_id=request.document_id,
         )
-        return {
-            "status": "success",
-            "chunk_ids": chunk_ids,
-            "count": len(chunk_ids),
-            "message": f"Dokument mit {len(chunk_ids)} Chunks aufgenommen.",
-        }
+        return RAGIngestResponse(
+            status="success",
+            chunk_ids=chunk_ids,
+            count=len(chunk_ids),
+            message=f"Dokument mit {len(chunk_ids)} Chunks aufgenommen.",
+        )
     except Exception as exc:
         logger.error(f"Ingestion failed: {exc}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"RAG-Ingestion fehlgeschlagen: {exc}",
+        )
+
+
+@router.get(
+    "/rag/documents",
+    response_model=RAGDocumentListResponse,
+    summary="Alle RAG-Dokumente auflisten",
+    description="Listet alle Dokumente im Vektor-Store mit Metadaten-Übersicht.",
+)
+async def list_rag_documents() -> RAGDocumentListResponse:
+    """Alle Dokumente im Vektor-Store auflisten."""
+    from app.rag.engine import get_rag_engine
+
+    engine = get_rag_engine()
+    try:
+        docs = await engine.list_documents()
+        return RAGDocumentListResponse(documents=docs, total=len(docs))
+    except Exception as exc:
+        logger.error(f"List documents failed: {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Auflistung fehlgeschlagen: {exc}",
         )
 
 

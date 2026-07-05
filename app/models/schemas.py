@@ -54,7 +54,15 @@ class RAGQuery(BaseModel):
         default_factory=dict, description="Weitere Metadaten-Filter"
     )
     top_k: int = Field(default=5, ge=1, le=50, description="Anzahl Ergebnisse")
-    min_score: float = Field(default=0.7, ge=0.0, le=1.0, description="Minimale Relevanz")
+    min_score: float = Field(default=0.0, ge=0.0, le=1.0, description="Minimale Relevanz (0.0 = kein Filter)")
+
+
+class RAGIngestRequest(BaseModel):
+    """Anfrage zur Aufnahme eines Dokuments in das RAG-System (Body-basiert)."""
+
+    content: str = Field(..., min_length=10, description="Dokumenten-Inhalt")
+    metadata: dict[str, Any] = Field(default_factory=dict, description="Metadaten für alle Chunks")
+    document_id: str | None = Field(default=None, description="Optionale Dokumenten-ID")
 
 
 # ══════════════════════════════════════════════
@@ -87,6 +95,42 @@ class RAGResult(BaseModel):
     )
     total_found: int
     execution_time_ms: float
+
+
+class RAGIngestResponse(BaseModel):
+    """Antwort nach RAG-Ingestion."""
+
+    status: str
+    chunk_ids: list[str]
+    count: int
+    message: str
+
+
+class RAGDocumentListResponse(BaseModel):
+    """Antwort: Liste der Dokumente im Vektor-Store."""
+
+    documents: list[dict[str, Any]]
+    total: int
+
+
+class WorkflowCancelResponse(BaseModel):
+    """Antwort nach Workflow-Abbruch."""
+
+    workflow_id: str
+    state: str
+    message: str
+
+
+class AgentStatusResponse(BaseModel):
+    """Aggregierter Status-Report aller Agenten für einen Workflow."""
+
+    workflow_id: str
+    total_reports: int
+    agent_states: dict[str, str]
+    completed: list[str]
+    failed: list[str]
+    active: list[str]
+    latest_reports: list[dict[str, Any]]
 
 
 # ══════════════════════════════════════════════
