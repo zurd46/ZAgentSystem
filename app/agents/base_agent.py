@@ -21,8 +21,8 @@ class BaseAgent(ABC):
     Abstrakte Basisklasse für alle Agenten.
 
     Bietet:
-    - RAG-Kontextabruf
-    - LLM-Invocation
+    - RAG-Kontextabruf (mit Schema-Filterung)
+    - LLM-Invocation über Provider-Factory
     - Status-Reporting an den Orchestrator
     - Kommunikation via Bus
     - Cross-Agent-Wissensaustausch via RAG
@@ -55,11 +55,12 @@ class BaseAgent(ABC):
         top_k: int = 3,
         additional_filters: dict[str, Any] | None = None,
     ) -> str:
-        """Relevantes Wissen aus dem RAG abrufen."""
+        """Relevantes Wissen aus dem RAG abrufen (mit Schema-Filterung)."""
         return await self._rag_engine.query_for_agent(
             query=query,
             agent_role=self.role,
             top_k=top_k,
+            filter_criteria=additional_filters,
         )
 
     async def think(self, task: Task, context: str | None = None) -> str:
