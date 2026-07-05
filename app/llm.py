@@ -29,7 +29,6 @@ PROVIDERS: dict[str, dict[str, str]] = {
         "base_url": "https://openrouter.ai/api/v1",
         "api_key_field": "openrouter_api_key",
         "model_field": "openrouter_model",
-        # OpenRouter hat KEINEN Embeddings-Endpunkt → Fallback auf lmstudio
     },
     "together": {
         "base_url": "https://api.together.xyz/v1",
@@ -69,17 +68,20 @@ def _resolve_field(field_name: str | None) -> str | None:
 
 
 def _resolve_base_url(cfg: dict[str, str]) -> str:
-    """Ermittelt die Base-URL aus der Config (direkt oder via Feldname)."""
+    """Ermittelt die Base-URL (direkt oder via Feldname)."""
     if "base_url" in cfg:
         return cfg["base_url"]
     field = cfg.get("base_url_field")
     if field:
-        return _resolve_field(field) or f"http://localhost:11434/v1"
+        return _resolve_field(field) or "http://localhost:11434/v1"
     return "https://api.openai.com/v1"
 
 
 def _resolve_api_key(cfg: dict[str, str]) -> str:
-    """Ermittelt den API-Key aus der Config."""
+    """Ermittelt den API-Key (mit Generic-Override)."""
+    # Generic-Override hat höchste Priorität
+    if settings.llm_api_key:
+        return settings.llm_api_key
     field = cfg.get("api_key_field")
     if field:
         return _resolve_field(field) or ""
@@ -87,7 +89,10 @@ def _resolve_api_key(cfg: dict[str, str]) -> str:
 
 
 def _resolve_model(cfg: dict[str, str]) -> str:
-    """Ermittelt das Modell aus der Config."""
+    """Ermittelt das Modell (mit Generic-Override)."""
+    # Generic-Override hat höchste Priorität
+    if settings.llm_model:
+        return settings.llm_model
     field = cfg.get("model_field")
     if field:
         return _resolve_field(field) or "gpt-4-turbo"
@@ -95,7 +100,10 @@ def _resolve_model(cfg: dict[str, str]) -> str:
 
 
 def _resolve_embedding_model(cfg: dict[str, str]) -> str:
-    """Ermittelt das Embedding-Modell aus der Config."""
+    """Ermittelt das Embedding-Modell (mit Generic-Override)."""
+    # Generic-Override hat höchste Priorität
+    if settings.embedding_model:
+        return settings.embedding_model
     field = cfg.get("embedding_model_field")
     if field:
         return _resolve_field(field) or "text-embedding-nomic-embed-text-v1.5"
@@ -112,13 +120,16 @@ def build_chat_model() -> ChatOpenAI:
     provider = settings.llm_provider
     cfg = _get_provider_config(provider)
 
-    base_url = _resolve_base_url(cfg)
+    # Generic-Override für base_url
+    if settings.llm_base_url:
+        base_url = settings.llm_base_url
+    else:
+        base_url = _resolve_base_url(cfg)
+
     api_key = _resolve_api_key(cfg)
     model = _resolve_model(cfg)
 
-    logger.info(
-        f"  LLM: provider={provider} model={model} base_url={base_url}"
-    )
+    logger.info(f"  LLM: provider={provider} model={model} base_url={base_url}")
 
     return ChatOpenAI(
         model=model,
@@ -130,38 +141,44 @@ def build_chat_model() -> ChatOpenAI:
 
 
 def build_embeddings() -> Any:
-    """Erzeugt ein Embedding-Modell für den konfigurierten Embedding-Provider.
+    """
+    Erzeugt ein Embedding-Modell für den konfigurierten Embedding-Provider.
 
     Fallback-Logik:
     1. Nutze ``embedding_provider`` (z. B. lmstudio, ollama, together).
-    2. Falls der Chat-Provider OpenRouter ist (der keine Embeddings hat),
-       aber kein expliziter embedding_provider gesetzt wurde → lmstudio.
-    3. Sonst: OpenAI.
+    2. Falls der Chat-Provider OpenRouter ist (keine Embeddings) → lmstudio.
+    3. Sonst: gleicher Provider wie Chat.
     """
     provider = settings.embedding_provider
 
-    # Automatischer Fallback, wenn OpenRouter als Embedding-Provider gesetzt ist
+    # Automatischer Fallback für OpenRouter
     if not provider or provider == "openrouter":
         if settings.llm_provider == "openrouter":
             provider = "lmstudio"
-            logger.info("  Embeddings: OpenRouter nicht unterstützt → Fallback auf lmstudio")
+            logger.info(
+                "  Embeddings: OpenRouter nicht unterstützt → Fallback auf lmstudio"
+            )
         else:
             provider = settings.llm_provider
 
     cfg = _get_provider_config(provider)
 
-    base_url = _resolve_base_url(cfg)
+    # Generic-Override für base_url
+    if settings.llm_base_url:
+        base_url = settings.llm_base_url
+    else:
+        base_url = _resolve_base_url(cfg)
+
     api_key = _resolve_api_key(cfg)
     model = _resolve_embedding_model(cfg)
 
-    # OpenAI-spezifisch: dimensions-Parameter nur bei OpenAI/OpenAI-kompatibel
     kwargs: dict[str, Any] = {
         "model": model,
         "openai_api_key": api_key,
         "openai_api_base": base_url,
     }
 
-    # OpenAI und Together unterstützen dimensions
+    # OpenAI und Together unterstützen dimensions-Parameter
     if provider in ("openai", "together"):
         kwargs["dimensions"] = settings.vector_dimension
 
