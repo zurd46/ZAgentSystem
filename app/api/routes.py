@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from loguru import logger
 
 from app.api.deps import verify_api_key
+from app.api.rate_limit import rate_limiter
 from app.models.enums import AgentRole
 from app.models.schemas import (
     AgentExecuteRequest,
@@ -23,7 +24,7 @@ from app.models.schemas import (
 from app.orchestration.orchestrator import get_orchestrator
 from app.orchestration.workflow import get_workflow_manager
 
-router = APIRouter(dependencies=[Depends(verify_api_key)])
+router = APIRouter(dependencies=[Depends(rate_limiter), Depends(verify_api_key)])
 
 
 # ══════════════════════════════════════════════
@@ -38,17 +39,57 @@ router = APIRouter(dependencies=[Depends(verify_api_key)])
     description="Prüft, ob das System und alle Komponenten bereit sind.",
 )
 async def health_check() -> HealthResponse:
-    """System-Gesundheitsprüfung."""
+    """System-Readiness-Prüfung (RAG + Datenbank).
+
+    Für reine Liveness (Prozess läuft) siehe den ungeschützten ``GET /livez``.
+    """
+    import asyncio
+
     from app.rag.engine import get_rag_engine
 
     rag = get_rag_engine()
     rag_ready = rag._initialized
 
+    # DB-Ping im Threadpool – die Session-Schicht arbeitet synchron/blockierend,
+    # so blockiert der Health-Check nicht den Event-Loop.
+    db_ok = await asyncio.to_thread(_db_ping)
+
     return HealthResponse(
-        status="healthy" if rag_ready else "degraded",
+        status="healthy" if (rag_ready and db_ok) else "degraded",
         version="0.1.0",
         rag_initialized=rag_ready,
+        database_connected=db_ok,
+        checks={"rag": rag_ready, "database": db_ok},
     )
+
+
+def _db_ping() -> bool:
+    """Synchroner DB-Erreichbarkeitstest (in Threadpool aufrufen)."""
+    from sqlalchemy import text
+
+    from app.db.connection import db_manager
+
+    try:
+        with db_manager.session_factory() as session:
+            session.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        return False
+
+
+@router.get(
+    "/usage",
+    summary="LLM-Verbrauch & Kosten",
+    description=(
+        "Aggregierter Token-Verbrauch und geschätzte Kosten (USD) – gesamt, pro "
+        "Modell und pro Agenten-Rolle. Basis für Kostenkontrolle und Budgets."
+    ),
+)
+async def get_usage() -> dict[str, Any]:
+    """Aktuellen LLM-Verbrauch (Tokens/Kosten) abrufen."""
+    from app.observability.usage import get_usage_tracker
+
+    return get_usage_tracker().snapshot()
 
 
 # ══════════════════════════════════════════════

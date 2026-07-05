@@ -92,6 +92,29 @@ class WorkflowOrchestrator:
         logger.warning(f"  ⛔ Not-Stop: {len(ids)} Workflow(s) abgebrochen")
         return len(ids)
 
+    async def reconcile_orphaned_workflows(self) -> int:
+        """Beim Start unterbrochene Workflows bereinigen (siehe WorkflowManager)."""
+        return await self._workflow_manager.reconcile_orphaned(set(self._bg_tasks.keys()))
+
+    async def shutdown(self, grace_seconds: float = 5.0) -> None:
+        """Graceful Shutdown: laufende Workflow-Tasks abbrechen und als FAILED
+        markieren, damit kein Workflow als „läuft" hängen bleibt (Deploy/Neustart).
+        """
+        ids = list(self._bg_tasks.keys())
+        if not ids:
+            return
+        logger.warning(f"  Shutdown: breche {len(ids)} laufende(n) Workflow(s) ab")
+        pending = []
+        for wid in ids:
+            task = self._bg_tasks.get(wid)
+            if task and not task.done():
+                task.cancel()
+                pending.append(task)
+        if pending:
+            await asyncio.wait(pending, timeout=grace_seconds)
+        # Nach dem Abbruch nicht-terminale, nicht mehr aktive Workflows aufräumen.
+        await self._workflow_manager.reconcile_orphaned(set(self._bg_tasks.keys()))
+
     async def _run_workflow(self, workflow_id: str, request: WorkflowRequest) -> None:
         """Planung + level-weise Ausführung eines Workflows (im Hintergrund)."""
         try:

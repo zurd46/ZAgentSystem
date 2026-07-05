@@ -15,6 +15,21 @@ from app.db.workflow_repository import get_workflow_repository
 from app.models.enums import TaskState, WorkflowState
 from app.models.schemas import Task, Workflow, WorkflowRequest, WorkflowStatus
 
+# Nicht-terminale Workflow-Zustände: laufen noch oder warten.
+_NON_TERMINAL_WF = (
+    WorkflowState.CREATED,
+    WorkflowState.PLANNING,
+    WorkflowState.IN_PROGRESS,
+    WorkflowState.WAITING_FOR_AGENTS,
+)
+# Offene Task-Zustände, die bei einem Abbruch als fehlgeschlagen gelten.
+_OPEN_TASK_STATES = (
+    TaskState.PENDING,
+    TaskState.ASSIGNED,
+    TaskState.IN_PROGRESS,
+    TaskState.REVIEWING,
+)
+
 
 class WorkflowManager:
     def __init__(self) -> None:
@@ -155,6 +170,37 @@ class WorkflowManager:
         self._workflows.clear()
         deleted = await self._repo.delete_all()
         logger.warning(f"Workflows gelöscht: {count} (Cache), {deleted} (DB)")
+
+    async def reconcile_orphaned(self, active_ids: set[str]) -> int:
+        """Beim Start verwaiste Workflows aufräumen.
+
+        Da Workflows als In-Process-Hintergrund-Tasks laufen, gehen sie bei einem
+        Server-Neustart verloren und blieben sonst für immer auf einem nicht-
+        terminalen Zustand (z. B. ``in_progress``) hängen. Diese Methode markiert
+        alle nicht-terminalen Workflows, die NICHT aktiv laufen (``active_ids``),
+        samt ihrer offenen Tasks als ``FAILED`` (Grund: unterbrochen).
+
+        Gibt die Anzahl bereinigter Workflows zurück.
+        """
+        await self._ensure_loaded()
+        reconciled = 0
+        for wid, wf in list(self._workflows.items()):
+            if wf.state not in _NON_TERMINAL_WF or wid in active_ids:
+                continue
+            for t in wf.tasks:
+                if t.state in _OPEN_TASK_STATES:
+                    t.state = TaskState.FAILED
+                    t.output_data = {"error": "Unterbrochen durch Server-Neustart"}
+            wf.state = WorkflowState.FAILED
+            wf.completed_at = datetime.utcnow()
+            wf.updated_at = datetime.utcnow()
+            await self._persist(wf)
+            reconciled += 1
+        if reconciled:
+            logger.warning(
+                f"  ⚠ {reconciled} verwaiste(r) Workflow(s) beim Start auf FAILED gesetzt"
+            )
+        return reconciled
 
 
 # Prozessweiter Singleton: Der Workflow-Store muss über alle Aufrufer
