@@ -1,14 +1,15 @@
-"""Database connection management with SQLAlchemy async session factory."""
+"""Database connection management with SQLAlchemy session factory."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+import asyncio
+from collections.abc import AsyncGenerator, Generator
+from contextlib import contextmanager
 from typing import Any
 
 from loguru import logger
 from sqlalchemy import create_engine, text
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
 
@@ -51,10 +52,10 @@ class DatabaseManager:
             self.initialize()
         return self._session_factory
 
-    @asynccontextmanager
-    async def get_session(self) -> AsyncGenerator[Any, None]:
+    @contextmanager
+    def get_session(self) -> Generator[Session, None, None]:
         """Provide a transactional scope around a series of operations."""
-        session = self.session_factory()
+        session: Session = self.session_factory()
         try:
             yield session
             session.commit()
@@ -67,8 +68,11 @@ class DatabaseManager:
     async def check_health(self) -> bool:
         """Check if the database is reachable."""
         try:
-            async with self.get_session() as session:
-                await session.execute(text("SELECT 1"))
+            def _check_health() -> None:
+                with self.get_session() as session:
+                    session.execute(text("SELECT 1"))
+
+            await asyncio.to_thread(_check_health)
             return True
         except Exception as exc:
             logger.error(f"Database health check failed: {exc}")
@@ -76,9 +80,11 @@ class DatabaseManager:
 
     async def enable_pgvector(self) -> None:
         """Enable the pgvector extension if not already enabled."""
-        async with self.get_session() as session:
-            await session.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-            await session.commit()
+        def _enable_pgvector() -> None:
+            with self.get_session() as session:
+                session.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+
+        await asyncio.to_thread(_enable_pgvector)
         logger.info("pgvector extension enabled")
 
 
@@ -90,11 +96,11 @@ async def init_db() -> None:
     """Initialize the database (create tables, enable extensions)."""
     db_manager.initialize()
     await db_manager.enable_pgvector()
-    Base.metadata.create_all(db_manager.engine)
+    await asyncio.to_thread(Base.metadata.create_all, db_manager.engine)
     logger.info("Database initialized successfully")
 
 
-async def get_db_session() -> AsyncGenerator[Any, None]:
+async def get_db_session() -> AsyncGenerator[Session, None]:
     """FastAPI dependency for getting a database session."""
-    async with db_manager.get_session() as session:
+    with db_manager.get_session() as session:
         yield session
