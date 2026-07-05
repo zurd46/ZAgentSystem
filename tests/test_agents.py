@@ -28,7 +28,12 @@ async def test_architect_agent_role() -> None:
 @pytest.mark.asyncio
 async def test_agent_execute() -> None:
     agent = RequirementsAgent()
-    task = Task(workflow_id="test", title="Test", description="Test", assigned_role=AgentRole.REQUIREMENTS)
+    task = Task(
+        workflow_id="test",
+        title="Test",
+        description="Test",
+        assigned_role=AgentRole.REQUIREMENTS,
+    )
 
     with patch.object(agent, "think", new=AsyncMock(return_value="Ergebnis")):
         with patch.object(agent, "_rag_engine") as mock_rag:
@@ -36,3 +41,19 @@ async def test_agent_execute() -> None:
             mock_rag.share_knowledge = AsyncMock(return_value=["id1"])
             result = await agent.execute(task)
             assert result.state == TaskState.COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_retrieve_context_passes_filters() -> None:
+    """Test: additional_filters werden an RAG-Engine weitergereicht (nicht ignoriert)."""
+    agent = RequirementsAgent()
+    with patch.object(agent, "_rag_engine") as mock_rag:
+        mock_rag.query_for_agent = AsyncMock(return_value="Kontext")
+        await agent.retrieve_context(
+            query="test",
+            additional_filters={"doc_type": "requirements"},
+        )
+        mock_rag.query_for_agent.assert_called_once()
+        call_kwargs = mock_rag.query_for_agent.call_args
+        # filter_criteria muss übergeben werden
+        assert call_kwargs.kwargs.get("filter_criteria") == {"doc_type": "requirements"}
