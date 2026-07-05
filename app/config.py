@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import Any, Final
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+#: Unsicherer Entwicklungs-Default. In Produktion wird ein Start damit verweigert.
+DEFAULT_API_KEY: Final[str] = "zk-dev-key-12345"
 
 
 class Settings(BaseSettings):
@@ -18,10 +22,30 @@ class Settings(BaseSettings):
     )
 
     # ──────────────────────────────────────────────
+    #  Umgebung
+    # ──────────────────────────────────────────────
+    # development | staging | production. In "production" erzwingt ein
+    # Sicherheitscheck starke Keys und eine CORS-Allowlist (Fail-fast beim Start).
+    environment: str = "development"
+
+    # ──────────────────────────────────────────────
     #  API Security
     # ──────────────────────────────────────────────
-    api_key: str = "zk-dev-key-12345"
+    api_key: str = DEFAULT_API_KEY
+    # Separater Key für /admin/* (Reset, Not-Stop, Config). Leer -> fällt in
+    # Nicht-Produktion auf api_key zurück; in Produktion Pflicht und != api_key.
+    admin_api_key: str = ""
     api_key_header: str = "X-API-Key"
+
+    # Kommaseparierte CORS-Allowlist. "*" ist nur außerhalb von Produktion erlaubt.
+    cors_origins: str = "*"
+
+    # ──────────────────────────────────────────────
+    #  Rate-Limiting (in-process, pro Client-Key/IP)
+    # ──────────────────────────────────────────────
+    rate_limit_enabled: bool = True
+    rate_limit_requests: int = 60
+    rate_limit_window_seconds: int = 60
 
     # ──────────────────────────────────────────────
     #  LLM Provider-Auswahl
@@ -124,6 +148,59 @@ class Settings(BaseSettings):
     #                    "backend":{"provider":"ollama","model":"qwen2.5-coder"}}
     # Leere/fehlende Felder fallen auf die globalen Defaults zurück.
     agent_overrides: dict[str, dict[str, Any]] = {}
+
+    # ──────────────────────────────────────────────
+    #  Kosten / Budget
+    # ──────────────────────────────────────────────
+    # Hartes Token-Budget je Workflow (0 = unbegrenzt). Wird das Budget
+    # überschritten, brechen weitere LLM-Aufrufe des Workflows ab.
+    token_budget_per_workflow: int = 0
+    # Preis-Overrides je Modell als JSON: {"modell": [input_pro_1M, output_pro_1M]}
+    model_prices: dict[str, Any] = {}
+
+    # ──────────────────────────────────────────────
+    #  Abgeleitete Helfer / Produktions-Sicherheitscheck
+    # ──────────────────────────────────────────────
+    @property
+    def is_production(self) -> bool:
+        return (self.environment or "").strip().lower() in ("production", "prod")
+
+    @property
+    def effective_admin_api_key(self) -> str:
+        """Admin-Key; fällt außerhalb der Produktion auf den API-Key zurück."""
+        return self.admin_api_key or self.api_key
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        raw = (self.cors_origins or "").strip()
+        if raw in ("", "*"):
+            return ["*"]
+        return [o.strip() for o in raw.split(",") if o.strip()]
+
+    @model_validator(mode="after")
+    def _enforce_production_safety(self) -> "Settings":
+        """Verweigert in Produktion unsichere Defaults (Fail-fast beim Import)."""
+        if not self.is_production:
+            return self
+        problems: list[str] = []
+        if not self.api_key or self.api_key == DEFAULT_API_KEY:
+            problems.append(
+                "API_KEY ist leer oder der unsichere Default – setze einen starken, geheimen Key."
+            )
+        if "*" in self.cors_origins_list:
+            problems.append(
+                "CORS_ORIGINS darf in Produktion nicht '*' sein – setze eine explizite Allowlist."
+            )
+        if not self.admin_api_key:
+            problems.append("ADMIN_API_KEY muss in Produktion gesetzt sein (getrennt von API_KEY).")
+        elif self.admin_api_key == self.api_key:
+            problems.append("ADMIN_API_KEY muss sich von API_KEY unterscheiden.")
+        if problems:
+            raise ValueError(
+                "Produktions-Sicherheitscheck fehlgeschlagen (ENVIRONMENT=production):\n  - "
+                + "\n  - ".join(problems)
+            )
+        return self
 
 
 settings = Settings()

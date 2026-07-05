@@ -137,7 +137,9 @@ class BaseAgent(ABC):
             )
         )
 
-        response = await robust_ainvoke(self.llm, messages)
+        response = await robust_ainvoke(
+            self.llm, messages, role=self.role.value, workflow_id=task.workflow_id
+        )
         return response.content
 
     async def report_status(

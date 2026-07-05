@@ -38,23 +38,68 @@ _TRANSIENT_MARKERS = (
 )
 
 
+class TokenBudgetExceeded(RuntimeError):
+    """Das Token-Budget eines Workflows ist aufgebraucht."""
+
+
+def _check_budget(workflow_id: str | None) -> None:
+    """Bricht ab, wenn der Workflow sein hartes Token-Budget überschritten hat."""
+    budget = int(getattr(settings, "token_budget_per_workflow", 0) or 0)
+    if not workflow_id or budget <= 0:
+        return
+    from app.observability.usage import get_usage_tracker
+
+    used = get_usage_tracker().workflow_tokens(workflow_id)
+    if used >= budget:
+        raise TokenBudgetExceeded(
+            f"Token-Budget erschöpft: {used}/{budget} Tokens im Workflow {workflow_id[:8]} verbraucht."
+        )
+
+
+def _record_usage(response, llm: BaseChatModel, role: str | None, workflow_id: str | None) -> None:
+    """Tokenverbrauch der Antwort erfassen (best-effort, nie fatal)."""
+    try:
+        from app.observability.usage import extract_usage, get_usage_tracker
+
+        in_tok, out_tok = extract_usage(response)
+        if in_tok or out_tok:
+            model = getattr(llm, "model_name", None) or getattr(llm, "model", None) or "?"
+            get_usage_tracker().record(
+                model=str(model),
+                role=role,
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                workflow_id=workflow_id,
+            )
+    except Exception as exc:  # noqa: BLE001 - Metrik darf den Aufruf nie brechen
+        logger.debug(f"Usage-Tracking übersprungen: {exc}")
+
+
 async def robust_ainvoke(
     llm: BaseChatModel,
     messages: list[BaseMessage],
     *,
     retries: int | None = None,
     base_delay: float = 2.0,
+    role: str | None = None,
+    workflow_id: str | None = None,
 ):
     """LLM-Aufruf, serialisiert (Semaphor) + Retry mit Backoff bei transienten
     Fehlern (v. a. LM Studios „Model unloaded", das beim nächsten Request neu
     lädt). So laufen Agenten auch bei JIT-Modell-Verwaltung zuverlässig durch.
+
+    Erfasst zusätzlich den Tokenverbrauch (``role``/``workflow_id`` für die
+    Zuordnung) und erzwingt ein optionales hartes Token-Budget je Workflow.
     """
+    _check_budget(workflow_id)
     attempts = retries if retries is not None else max(1, int(getattr(settings, "llm_retries", 4)))
     last_exc: Exception | None = None
     async with _get_semaphore():
         for attempt in range(1, attempts + 1):
             try:
-                return await llm.ainvoke(messages)
+                response = await llm.ainvoke(messages)
+                _record_usage(response, llm, role, workflow_id)
+                return response
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
                 msg = str(exc).lower()

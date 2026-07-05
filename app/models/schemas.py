@@ -64,11 +64,17 @@ class RAGQuery(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    """Antwort des Health-Endpunkts."""
+    """Antwort des Health-/Readiness-Endpunkts."""
 
     status: str = Field(..., description="'healthy', 'degraded' oder 'unhealthy'")
     version: str = Field(..., description="Systemversion")
     rag_initialized: bool = Field(..., description="Ist das RAG-System bereit?")
+    database_connected: bool = Field(
+        default=False, description="Ist die Datenbank erreichbar?"
+    )
+    checks: dict[str, Any] = Field(
+        default_factory=dict, description="Ergebnis der Einzel-Checks"
+    )
     timestamp: datetime = Field(default_factory=datetime.utcnow)
 
 

@@ -8,12 +8,37 @@ from fastapi import APIRouter, Depends
 from loguru import logger
 
 from app.api.deps import verify_admin_api_key
+from app.observability.audit import audit
 
 router = APIRouter(
     prefix="/admin",
     dependencies=[Depends(verify_admin_api_key)],
     tags=["Admin"],
 )
+
+#: Feldnamen, deren Werte in der Config-Ausgabe maskiert werden müssen.
+_SENSITIVE_MARKERS = ("key", "secret", "password", "token")
+
+
+def _mask(value: Any) -> Any:
+    if isinstance(value, str) and value:
+        return value[:4] + "…" + f"({len(value)})"
+    return value
+
+
+def _mask_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Alle sensiblen Felder maskieren (Keys, Secrets, DB-URL mit Credentials)."""
+    masked: dict[str, Any] = {}
+    for name, value in cfg.items():
+        lname = name.lower()
+        if any(m in lname for m in _SENSITIVE_MARKERS):
+            masked[name] = _mask(value)
+        elif lname == "database_url" and isinstance(value, str) and "@" in value:
+            # postgresql://user:pass@host/db -> Credentials entfernen
+            masked[name] = value.split("@", 1)[0].split("://")[0] + "://***@" + value.split("@", 1)[1]
+        else:
+            masked[name] = value
+    return masked
 
 
 @router.post(
@@ -33,6 +58,7 @@ async def reset_system() -> dict[str, str]:
     bus.reset()
 
     logger.warning("System zurückgesetzt (Admin-Aktion)")
+    audit("admin.reset", target="system", detail={"scope": "workflows+bus+rag"})
     return {"status": "success", "message": "System zurückgesetzt."}
 
 
@@ -42,12 +68,8 @@ async def reset_system() -> dict[str, str]:
     description="Zeigt die Konfiguration (Secrets maskiert).",
 )
 async def get_config() -> dict[str, Any]:
-    """Konfiguration auslesen."""
+    """Konfiguration auslesen (alle Secrets maskiert)."""
     from app.config import settings
 
-    config_dict = settings.model_dump()
-    if config_dict.get("openai_api_key"):
-        config_dict["openai_api_key"] = config_dict["openai_api_key"][:8] + "..."
-    if config_dict.get("api_key"):
-        config_dict["api_key"] = config_dict["api_key"][:8] + "..."
-    return config_dict
+    audit("admin.config.read", target="settings")
+    return _mask_config(settings.model_dump())
