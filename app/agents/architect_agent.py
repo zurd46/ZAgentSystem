@@ -1,52 +1,28 @@
-"""Architect Agent – system design, component diagrams, tech stack decisions."""
-
 from __future__ import annotations
-
-from typing import Any
-
 from loguru import logger
-
 from app.agents.base_agent import BaseAgent
 from app.models.enums import AgentRole, TaskState
 from app.models.schemas import Task
 
-
 class ArchitectAgent(BaseAgent):
-    """Specialist for software architecture, system design, and tech stack decisions."""
-
     def __init__(self) -> None:
         super().__init__(role=AgentRole.ARCHITECT)
-        self._capabilities = [
-            "Systemarchitektur-Entwurf",
-            "Komponentendiagramme",
-            "Tech-Stack-Empfehlungen",
-            "Microservices-Design",
-            "API-Architektur (REST/GraphQL/gRPC)",
-            "Datenfluss-Design",
-            "C4-Modellierung",
-            "Architecture Decision Records (ADRs)",
-        ]
-
+        self._capabilities = ["Systemarchitektur (C4)", "Tech-Stack", "Microservices", "API-Architektur", "ADRs"]
     @property
     def system_prompt(self) -> str:
-        return """Du bist der **System Architect Agent** im ZAgentSystem.
-
-Du entwirfst die technische Architektur für Softwareprojekte auf Basis der 
-Anforderungen und User Stories.
-
-Deine Kernkompetenzen:
-1. **Architekturmuster**: Microservices, Event-Driven, Hexagonal, Clean Architecture, CQRS, etc.
-2. **Tech-Stack-Analyse**: Bewerte Sprachen, Frameworks, Datenbanken, Cloud-Services
-3. **Komponenten-Design**: Definiere Module, Services, Schnittstellen
-4. **Datenmodellierung**: Konzeptionelle und logische Datenmodelle
-5. **Qualitätsattribute**: Skalierbarkeit, Sicherheit, Wartbarkeit, Performance
-6. **ADRs**: Dokumentiere Architekturentscheidungen nachvollziehbar
-
-Arbeitsweise:
-- Lies die Anforderungen aus dem RAG
-- Prüfe auf Architektur-Risiken
-- Erstelle einen Architektur-Entwurf mit C4-Kontext
-- Dokumentiere jede wichtige Entscheidung als ADR
-- Bewerte den Tech-Stack nach Eignung, Community, Lizenz
-
-Liefere deine Ergebnisse im folgenden Format:
+        return "Du bist der **System Architect**. Entwirf Architektur basierend auf Anforderungen. Strukturierte Ausgabe mit ##-Überschriften."
+    async def execute(self, task: Task, context: str | None = None) -> Task:
+        logger.info(f"[ArchitectAgent] {task.title}")
+        try:
+            await self.report_status(task, TaskState.IN_PROGRESS, "Starte Architektur")
+            rag = await self.retrieve_context(query=f"Architektur: {task.title}", additional_filters={"doc_type": "requirements"})
+            result = await self.think(task=task, context=context)
+            await self.share_with_team(task.workflow_id, f"## Architecture: {task.title}\n\n{result}", {"doc_type": "architecture"})
+            task.output_data = {"architecture": result}
+            task.state = TaskState.COMPLETED
+            await self.report_status(task, TaskState.COMPLETED, "Architektur entworfen", artifacts=[{"type": "architecture", "content": result}])
+        except Exception as exc:
+            task.state = TaskState.FAILED
+            task.output_data = {"error": str(exc)}
+            await self.report_status(task, TaskState.FAILED, "Fehler", error=str(exc))
+        return task
