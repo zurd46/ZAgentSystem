@@ -59,20 +59,21 @@ async def health_check() -> HealthResponse:
 @router.post(
     "/workflows",
     response_model=Workflow,
-    status_code=status.HTTP_201_CREATED,
-    summary="Neuen Workflow starten",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Neuen Workflow starten (asynchron)",
     description=(
-        "Startet einen vollständigen Softwareentwicklungs-Workflow. "
-        "Der Orchestrator zerlegt das Projekt in Tasks, weist spezialisierte "
-        "Agenten zu und führt alles aus."
+        "Nimmt einen Softwareentwicklungs-Workflow an und startet ihn im "
+        "Hintergrund. Kehrt **sofort** mit Status `planning` zurück; der "
+        "Fortschritt wird über `GET /workflows/{id}` abgefragt. Der Orchestrator "
+        "zerlegt das Projekt in Tasks, weist Agenten zu und führt sie level-weise aus."
     ),
 )
 async def create_workflow(request: WorkflowRequest) -> Workflow:
-    """Workflow initialisieren und starten."""
+    """Workflow annehmen und im Hintergrund starten."""
     orchestrator = get_orchestrator()
     try:
         workflow = await orchestrator.start_workflow(request)
-        logger.info(f"Workflow created: {workflow.workflow_id[:8]}...")
+        logger.info(f"Workflow angenommen: {workflow.workflow_id[:8]}... (läuft im Hintergrund)")
         return workflow
     except Exception as exc:
         logger.error(f"Workflow creation failed: {exc}")

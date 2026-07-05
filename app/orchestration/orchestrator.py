@@ -35,86 +35,131 @@ class WorkflowOrchestrator:
         self._planner = Planner()
         self._status_tracker = get_status_tracker()
         self._rag_engine = get_rag_engine()
+        self._bg_tasks: set[asyncio.Task] = set()
         AgentRegistry.initialize()
 
     async def start_workflow(self, request: WorkflowRequest) -> Workflow:
+        """Nimmt den Workflow an, startet die Ausführung im Hintergrund und
+        kehrt sofort zurück. Der Fortschritt wird über GET /workflows/{id}
+        abgefragt (der lange LLM/RAG-Lauf blockiert nicht den Request).
+        """
         logger.info("═" * 50)
-        logger.info(f"  Workflow gestartet: {request.title}")
+        logger.info(f"  Workflow angenommen: {request.title}")
         logger.info("═" * 50)
-
-        await self._rag_engine.initialize()
 
         workflow = await self._workflow_manager.create_workflow(request)
-        await self._workflow_manager.update_workflow_state(workflow.workflow_id, WorkflowState.PLANNING)
-
-        # Planung durch OrchestratorAgent
-        orchestrator = AgentRegistry.get_orchestrator()
-        planning_task = Task(
-            workflow_id=workflow.workflow_id,
-            title=f"Planung: {workflow.title}",
-            description=workflow.description,
-            assigned_role=AgentRole.ORCHESTRATOR,
-            input_data={"title": workflow.title, "description": workflow.description, "context": request.context},
+        await self._workflow_manager.update_workflow_state(
+            workflow.workflow_id, WorkflowState.PLANNING
         )
-        await self._workflow_manager.add_task(workflow.workflow_id, planning_task)
-        # run() = Planung mit automatischem Retry + Lernen aus Fehlern
-        planned_task = await orchestrator.run(planning_task)
-        await self._workflow_manager.update_task(workflow.workflow_id, planned_task)
 
-        if planned_task.state == TaskState.FAILED:
-            await self._workflow_manager.update_workflow_state(workflow.workflow_id, WorkflowState.FAILED)
-            return workflow
+        # Hintergrund-Task; Referenz halten, damit er nicht vom GC beendet wird.
+        bg = asyncio.create_task(self._run_workflow(workflow.workflow_id, request))
+        self._bg_tasks.add(bg)
+        bg.add_done_callback(self._bg_tasks.discard)
 
-        # Tasks aus Plan extrahieren
-        for task_data in planned_task.output_data.get("planned_tasks", []):
-            task = Task(
-                workflow_id=workflow.workflow_id,
-                title=task_data.get("title", "Unnamed"),
-                description=task_data.get("description", ""),
-                assigned_role=AgentRole(task_data.get("assigned_role", "requirements")),
-                depends_on=task_data.get("depends_on", []),
-                priority=task_data.get("priority", 0),
-                input_data=task_data.get("input_data", {}),
+        return await self._workflow_manager.get_workflow(workflow.workflow_id) or workflow
+
+    async def _run_workflow(self, workflow_id: str, request: WorkflowRequest) -> None:
+        """Planung + level-weise Ausführung eines Workflows (im Hintergrund)."""
+        try:
+            try:
+                await self._rag_engine.initialize()
+            except Exception as exc:
+                logger.warning(f"RAG nicht initialisiert (degraded): {exc}")
+
+            workflow = await self._workflow_manager.get_workflow(workflow_id)
+            if workflow is None:
+                logger.error(f"Workflow {workflow_id} nicht gefunden – Abbruch")
+                return
+
+            # Planung durch OrchestratorAgent (mit Retry + Lernen)
+            orchestrator = AgentRegistry.get_orchestrator()
+            planning_task = Task(
+                workflow_id=workflow_id,
+                title=f"Planung: {workflow.title}",
+                description=workflow.description,
+                assigned_role=AgentRole.ORCHESTRATOR,
+                input_data={
+                    "title": workflow.title,
+                    "description": workflow.description,
+                    "context": request.context,
+                },
             )
-            await self._workflow_manager.add_task(workflow.workflow_id, task)
+            await self._workflow_manager.add_task(workflow_id, planning_task)
+            planned_task = await orchestrator.run(planning_task)
+            await self._workflow_manager.update_task(workflow_id, planned_task)
 
-        workflow = await self._workflow_manager.get_workflow(workflow.workflow_id) or workflow
+            if planned_task.state == TaskState.FAILED:
+                await self._workflow_manager.update_workflow_state(
+                    workflow_id, WorkflowState.FAILED
+                )
+                return
 
-        # Tasks sortieren und ausführen
-        levels = self._planner.sort_tasks(workflow)
-        logger.info(f"  {len(workflow.tasks)} Tasks in {len(levels)} Leveln")
+            # Tasks aus Plan extrahieren
+            for task_data in planned_task.output_data.get("planned_tasks", []):
+                task = Task(
+                    workflow_id=workflow_id,
+                    title=task_data.get("title", "Unnamed"),
+                    description=task_data.get("description", ""),
+                    assigned_role=AgentRole(task_data.get("assigned_role", "requirements")),
+                    depends_on=task_data.get("depends_on", []),
+                    priority=task_data.get("priority", 0),
+                    input_data=task_data.get("input_data", {}),
+                )
+                await self._workflow_manager.add_task(workflow_id, task)
 
-        await self._workflow_manager.update_workflow_state(workflow.workflow_id, WorkflowState.IN_PROGRESS)
+            workflow = await self._workflow_manager.get_workflow(workflow_id)
+            if workflow is None:
+                return
 
-        for level_idx, level_tasks in enumerate(levels):
-            logger.info(f"  Level {level_idx + 1}/{len(levels)}: {len(level_tasks)} Tasks")
-            coros = []
-            for task in level_tasks:
-                agent = AgentRegistry.get_agent(task.assigned_role.value) if task.assigned_role else None
-                if not agent:
-                    task.state = TaskState.FAILED
-                    task.output_data = {"error": f"Kein Agent für {task.assigned_role}"}
-                    await self._workflow_manager.update_task(workflow.workflow_id, task)
-                    continue
-                context = await self._collect_context(workflow, task)
-                coros.append(self._execute_task(task, agent, context))
+            # Tasks sortieren und Level für Level ausführen
+            levels = self._planner.sort_tasks(workflow)
+            logger.info(f"  {len(workflow.tasks)} Tasks in {len(levels)} Leveln")
+            await self._workflow_manager.update_workflow_state(
+                workflow_id, WorkflowState.IN_PROGRESS
+            )
 
-            results = await asyncio.gather(*coros, return_exceptions=True)
-            for task, result in zip(level_tasks, results):
-                if isinstance(result, Exception):
-                    task.state = TaskState.FAILED
-                    task.output_data = {"error": str(result)}
-                else:
-                    task = result
-                await self._workflow_manager.update_task(workflow.workflow_id, task)
+            for level_idx, level_tasks in enumerate(levels):
+                logger.info(f"  Level {level_idx + 1}/{len(levels)}: {len(level_tasks)} Tasks")
+                coros = []
+                exec_tasks = []  # nur Tasks mit Agent -> Ausrichtung zu results
+                for task in level_tasks:
+                    agent = (
+                        AgentRegistry.get_agent(task.assigned_role.value)
+                        if task.assigned_role
+                        else None
+                    )
+                    if not agent:
+                        task.state = TaskState.FAILED
+                        task.output_data = {"error": f"Kein Agent für {task.assigned_role}"}
+                        await self._workflow_manager.update_task(workflow_id, task)
+                        continue
+                    context = await self._collect_context(workflow, task)
+                    exec_tasks.append(task)
+                    coros.append(self._execute_task(task, agent, context))
 
-        has_failures = any(t.state == TaskState.FAILED for t in workflow.tasks)
-        final_state = WorkflowState.FAILED if has_failures else WorkflowState.COMPLETED
-        await self._workflow_manager.update_workflow_state(workflow.workflow_id, final_state)
+                results = await asyncio.gather(*coros, return_exceptions=True)
+                for task, result in zip(exec_tasks, results):
+                    if isinstance(result, Exception):
+                        task.state = TaskState.FAILED
+                        task.output_data = {"error": str(result)}
+                    else:
+                        task = result
+                    await self._workflow_manager.update_task(workflow_id, task)
 
-        ok = sum(1 for t in workflow.tasks if t.state == TaskState.COMPLETED)
-        logger.info(f"  Workflow beendet: {final_state.value} ({ok}/{len(workflow.tasks)} ok)")
-        return workflow
+                # Frischen Stand für _collect_context des nächsten Levels holen
+                workflow = await self._workflow_manager.get_workflow(workflow_id) or workflow
+
+            fresh = await self._workflow_manager.get_workflow(workflow_id) or workflow
+            has_failures = any(t.state == TaskState.FAILED for t in fresh.tasks)
+            final_state = WorkflowState.FAILED if has_failures else WorkflowState.COMPLETED
+            await self._workflow_manager.update_workflow_state(workflow_id, final_state)
+
+            ok = sum(1 for t in fresh.tasks if t.state == TaskState.COMPLETED)
+            logger.info(f"  Workflow beendet: {final_state.value} ({ok}/{len(fresh.tasks)} ok)")
+        except Exception as exc:
+            logger.exception(f"Workflow {workflow_id} abgebrochen: {exc}")
+            await self._workflow_manager.update_workflow_state(workflow_id, WorkflowState.FAILED)
 
     async def _execute_task(self, task: Task, agent: BaseAgent, context: str | None = None) -> Task:
         try:
