@@ -63,6 +63,71 @@ class RAGEngine:
         meta = {**(metadata or {}), "from_role": from_role.value, "to_role": to_role.value, "source": f"agent:{from_role.value}", "agent_role": to_role.value, "doc_type": "agent_communication"}
         return await self.ingest_document(content=content, metadata=meta)
 
+    async def record_failure(
+        self,
+        agent_role: AgentRole,
+        task_title: str,
+        task_description: str,
+        error: str,
+        error_type: str = "Laufzeitfehler",
+        workflow_id: str | None = None,
+        task_id: str | None = None,
+    ) -> list[str]:
+        """Einen Fehler als durchsuchbare 'Lektion' in die semantische DB schreiben.
+
+        Dadurch kann derselbe (oder ein anderer) Agent bei ähnlichen Aufgaben
+        aus vergangenen Fehlern lernen -> das System wird über Läufe hinweg besser.
+        Der Task-Kontext steht bewusst prominent im Text, damit die semantische
+        Suche bei ähnlichen zukünftigen Aufgaben zuverlässig anschlägt.
+        """
+        lesson = (
+            f"# Fehler-Lektion ({agent_role.value})\n\n"
+            f"**Aufgabe:** {task_title}\n"
+            f"**Kontext:** {task_description}\n"
+            f"**Fehlertyp:** {error_type}\n"
+            f"**Fehlermeldung:** {error}\n\n"
+            f"**Lektion:** Bei der Aufgabe „{task_title}“ trat ein {error_type} auf: "
+            f"{error}. Prüfe bei ähnlichen Aufgaben die relevanten Voraussetzungen "
+            f"und Eingaben, um diesen Fehler zu vermeiden."
+        )
+        meta = {
+            "doc_type": "lesson_learned",
+            "agent_role": agent_role.value,
+            "source": f"failure:{agent_role.value}",
+            "error_type": error_type,
+            "task_title": task_title,
+            "workflow_id": workflow_id or "",
+            "task_id": task_id or "",
+        }
+        doc_id = f"lesson_{agent_role.value}_{abs(hash((task_title, error)))}"
+        logger.info(f"  ⚠ Fehler-Lektion gespeichert: {agent_role.value} / {task_title}")
+        return await self.ingest_document(content=lesson, metadata=meta, document_id=doc_id)
+
+    async def recall_lessons(
+        self,
+        query: str,
+        agent_role: AgentRole,
+        top_k: int = 3,
+        min_score: float = 0.5,
+    ) -> list[dict[str, Any]]:
+        """Frühere Fehler-Lektionen abrufen, die semantisch zur Anfrage passen.
+
+        Rollen-gefiltert (agent_role) + doc_type='lesson_learned'. Ein etwas
+        niedrigerer min_score als bei der normalen Suche erhöht den Recall,
+        damit auch grob verwandte Fehler als Warnung auftauchen.
+        """
+        if not self._initialized:
+            await self.initialize()
+        rag_query = RAGQuery(
+            query=query,
+            agent_role=agent_role,
+            filter_criteria={"doc_type": "lesson_learned"},
+            top_k=top_k,
+            min_score=min_score,
+        )
+        result = await self._retriever.retrieve(rag_query)
+        return result.chunks
+
     async def delete_document(self, document_id: str) -> None:
         if not self._initialized:
             await self.initialize()

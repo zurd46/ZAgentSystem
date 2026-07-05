@@ -46,10 +46,16 @@ def _normalize(provider: str) -> str:
 def resolve_provider(provider: str | None = None) -> ProviderConfig:
     """Löst Provider-Name -> konkrete Verbindungsdaten auf.
 
-    Generische Overrides (``llm_model``, ``llm_base_url``, ``llm_api_key``)
-    haben Vorrang vor den Provider-Defaults.
+    Jeder Provider hat eigene ``base_url`` und ``api_key`` (bei LM Studio und
+    Ollama sind das die lokalen Endpunkte + optionale Keys).
+
+    Die generischen Overrides (``llm_model``, ``llm_base_url``, ``llm_api_key``)
+    gelten NUR für den aktiven Chat-Provider (``settings.llm_provider``) –
+    sie dürfen nicht in einen anderen, explizit angeforderten Provider
+    (z. B. den Embedding-Provider) durchschlagen.
     """
     name = _normalize(provider or settings.llm_provider)
+    is_active = provider is None or name == _normalize(settings.llm_provider)
 
     if name == OPENAI:
         cfg = ProviderConfig(
@@ -103,7 +109,11 @@ def resolve_provider(provider: str | None = None) -> ProviderConfig:
             f"Erlaubt: {', '.join(SUPPORTED_PROVIDERS)}"
         )
 
-    # Generische Overrides anwenden.
+    if not is_active:
+        # Explizit angeforderter Nicht-Chat-Provider: eigene URL/Key behalten.
+        return cfg
+
+    # Generische Overrides nur für den aktiven Chat-Provider anwenden.
     return ProviderConfig(
         name=cfg.name,
         base_url=settings.llm_base_url or cfg.base_url,

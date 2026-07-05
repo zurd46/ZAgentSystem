@@ -7,6 +7,7 @@ from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
+from loguru import logger
 
 from app.communication.bus import get_communication_bus
 from app.communication.status import get_status_tracker
@@ -62,22 +63,54 @@ class BaseAgent(ABC):
             top_k=top_k,
         )
 
+    async def recall_lessons(self, task: Task, top_k: int = 3) -> str:
+        """
+        Frühere Fehler-Lektionen abrufen, die semantisch zur aktuellen Aufgabe
+        passen – so lernt der Agent aus Fehlern vergangener Läufe.
+
+        Robust: Ein RAG-Fehler blockiert das Arbeiten nicht (liefert dann "").
+        """
+        try:
+            chunks = await self._rag_engine.recall_lessons(
+                query=f"{task.title}: {task.description}",
+                agent_role=self.role,
+                top_k=top_k,
+            )
+        except Exception as exc:
+            logger.warning(f"Lektionen konnten nicht abgerufen werden: {exc}")
+            return ""
+        if not chunks:
+            return ""
+        return "\n---\n".join(c.get("content", "") for c in chunks)
+
     async def think(self, task: Task, context: str | None = None) -> str:
         """
         Der Agent denkt über eine Aufgabe nach, unter Verwendung von
-        RAG-Kontext + System-Prompt.
+        RAG-Kontext, früheren Fehler-Lektionen + System-Prompt.
 
         Gibt die rohe LLM-Antwort zurück.
         """
         rag_context = await self.retrieve_context(
             query=f"{task.title}: {task.description}",
         )
+        lessons = await self.recall_lessons(task)
 
-        messages = [
+        messages: list[Any] = [
             SystemMessage(content=self.system_prompt),
             SystemMessage(
                 content=f"## Relevantes Wissen aus der Knowledge Base\n\n{rag_context}"
             ),
+        ]
+        if lessons:
+            messages.append(
+                SystemMessage(
+                    content=(
+                        "## ⚠️ Bekannte Fehler bei ähnlichen Aufgaben – vermeide sie!\n\n"
+                        f"{lessons}"
+                    )
+                )
+            )
+        messages.append(
             HumanMessage(
                 content=(
                     f"## Aufgabe\n\n"
@@ -88,8 +121,8 @@ class BaseAgent(ABC):
                     f"Bitte analysiere die Aufgabe und führe sie aus. "
                     f"Liefere ein detailliertes, strukturiertes Ergebnis."
                 )
-            ),
-        ]
+            )
+        )
 
         response = await self.llm.ainvoke(messages)
         return response.content
@@ -120,6 +153,23 @@ class BaseAgent(ABC):
         )
 
         self._status_tracker.record_status(status)
+
+        # Bei Fehlern eine Lektion in die semantische DB schreiben, damit das
+        # System aus diesem Fehler lernt und bei ähnlichen Aufgaben warnt.
+        # Robust gekapselt: schlägt das RAG fehl (z.B. keine DB), bleibt der
+        # Statusbericht trotzdem funktionsfähig.
+        if state == TaskState.FAILED and error:
+            try:
+                await self._rag_engine.record_failure(
+                    agent_role=self.role,
+                    task_title=task.title,
+                    task_description=task.description,
+                    error=error,
+                    workflow_id=task.workflow_id,
+                    task_id=task.task_id,
+                )
+            except Exception as rec_exc:
+                logger.warning(f"Fehler-Lektion konnte nicht gespeichert werden: {rec_exc}")
 
         await self._bus.send_status_update(
             sender=self.role,
