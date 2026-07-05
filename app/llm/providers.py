@@ -51,6 +51,19 @@ def agent_override(role: str | None) -> dict:
     return overrides.get(str(role), {}) or {}
 
 
+def resolve_agent_model(role: str | None = None) -> dict:
+    """Effektives Modell einer Rolle (provider/model/temperature/base_url) – ohne
+    das Modell zu instanziieren. Für Anzeige-Zwecke (Dashboard)."""
+    ov = agent_override(role)
+    cfg = resolve_provider(ov.get("provider"))
+    return {
+        "provider": cfg.name,
+        "model": ov.get("model") or cfg.chat_model,
+        "temperature": ov.get("temperature", settings.agent_temperature),
+        "base_url": cfg.base_url,
+    }
+
+
 def resolve_provider(provider: str | None = None) -> ProviderConfig:
     """Löst Provider-Name -> konkrete Verbindungsdaten auf.
 
