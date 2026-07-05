@@ -15,7 +15,6 @@ class ArchitectAgent(BaseAgent):
         logger.info(f"[ArchitectAgent] {task.title}")
         try:
             await self.report_status(task, TaskState.IN_PROGRESS, "Starte Architektur")
-            rag = await self.retrieve_context(query=f"Architektur: {task.title}", additional_filters={"doc_type": "requirements"})
             result = await self.think(task=task, context=context)
             await self.share_with_team(task.workflow_id, f"## Architecture: {task.title}\n\n{result}", {"doc_type": "architecture"})
             task.output_data = {"architecture": result}

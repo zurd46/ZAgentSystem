@@ -23,6 +23,7 @@ class DocumentationAgent(BaseAgent):
             task.state = TaskState.COMPLETED
             await self.report_status(task, TaskState.COMPLETED, "Dokumentation erstellt")
         except Exception as exc:
-            task.state = TaskState.FAILED; task.output_data = {"error": str(exc)}
+            task.state = TaskState.FAILED
+            task.output_data = {"error": str(exc)}
             await self.report_status(task, TaskState.FAILED, "Fehler", error=str(exc))
         return task
