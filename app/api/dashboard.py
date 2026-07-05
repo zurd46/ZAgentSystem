@@ -212,6 +212,10 @@ _HTML = r"""<!doctype html>
     display:flex;gap:14px;flex-wrap:wrap;align-items:center}
   .chev{transition:transform .2s;color:var(--faint);font-size:12px} .hist.open .chev{transform:rotate(90deg)}
   .histbody{display:none;border-top:1px solid var(--border-soft);padding:6px 18px 16px} .hist.open .histbody{display:block}
+  .genbar{background:var(--accent-soft);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin:10px 0 14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .genbar b{color:var(--accent)}
+  .genlist{width:100%;display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+  .genlist code{font-size:11.5px;background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:2px 7px;color:var(--muted);font-family:ui-monospace,Menlo,monospace}
   .tk{border-bottom:1px solid var(--border-soft);padding:13px 0} .tk:last-child{border-bottom:none}
   .tk .tkhead{display:flex;align-items:center;gap:9px;margin-bottom:8px}
   .tk .tkhead .ic{font-size:15px} .tk .tkhead .r{font-weight:600;text-transform:capitalize} .tk .tkhead .tt{color:var(--muted);font-size:13px}
@@ -398,15 +402,31 @@ _HTML = r"""<!doctype html>
   function histCard(wf){
     const ts=wf.tasks||[];const ok=ts.filter(t=>t.state==='completed').length;
     const d=dur(wf.created_at,wf.completed_at);
+    const files=ts.flatMap(t=>((t.output_data||{}).files)||[]);
+    const gen=files.length
+      ? '<div class="genbar"><b>📦 '+files.length+' Datei(en) erzeugt</b>'
+        +'<button class="btn ghost sm" onclick="downloadZip(\''+wf.workflow_id+'\')">⬇ Projekt (ZIP)</button>'
+        +'<div class="genlist">'+files.map(f=>'<code>'+esc(f)+'</code>').join('')+'</div></div>'
+      : '';
     const body=ts.map(t=>{const out=pickOut(t);const ic=({__ICONS__})[t.assigned_role]||'•';
+      const nf=((t.output_data||{}).files||[]).length;
+      const badge=nf?'<span class="tag" style="background:var(--accent-soft);color:var(--accent)">📄 '+nf+'</span>':'';
       return '<div class="tk"><div class="tkhead"><span class="ic">'+ic+'</span><span class="r">'+esc(t.assigned_role||'-')+'</span>'+
-        '<span class="tt">'+esc(t.title)+'</span><span class="tag '+t.state+'" style="margin-left:auto">'+esc(t.state)+'</span></div>'+
+        '<span class="tt">'+esc(t.title)+'</span>'+badge+'<span class="tag '+t.state+'" style="margin-left:auto">'+esc(t.state)+'</span></div>'+
         (out?'<pre>'+esc(out)+'</pre>':'<div class="noout">— keine Ausgabe —</div>')+'</div>';}).join('');
     return '<div class="hist"><div class="histhead"><span class="state '+wf.state+'">'+esc(wf.state)+'</span>'+
       '<span class="ttl">'+esc(wf.title)+'</span><span class="meta">'+
-      '<span>'+ok+'/'+ts.length+' Tasks</span>'+(d?'<span>⏱ '+d+'</span>':'')+'<span>'+fmtDate(wf.created_at)+'</span>'+
-      '<span class="chev">▸</span></span></div><div class="histbody">'+(body||'<div class="empty">Keine Tasks</div>')+'</div></div>';
+      (files.length?'<span>📦 '+files.length+'</span>':'')+'<span>'+ok+'/'+ts.length+' Tasks</span>'+(d?'<span>⏱ '+d+'</span>':'')+'<span>'+fmtDate(wf.created_at)+'</span>'+
+      '<span class="chev">▸</span></span></div><div class="histbody">'+gen+(body||'<div class="empty">Keine Tasks</div>')+'</div></div>';
   }
+  window.downloadZip=async(wid)=>{
+    try{ const r=await H("/api/v1/workflows/"+wid+"/download");
+      if(!r.ok){toast("Kein Download verfügbar (HTTP "+r.status+")");return;}
+      const blob=await r.blob(); const url=URL.createObjectURL(blob);
+      const a=document.createElement('a'); a.href=url; a.download='project_'+wid.slice(3,11)+'.zip'; a.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(e){toast("Download-Fehler: "+e);}
+  };
 
   let tT=null; function toast(m){const t=$("toast");t.textContent=m;t.classList.add("show");if(tT)clearTimeout(tT);tT=setTimeout(()=>t.classList.remove("show"),4200);}
 

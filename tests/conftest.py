@@ -8,6 +8,17 @@ from app.models.enums import AgentRole
 from app.models.schemas import Task, Workflow, WorkflowRequest
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limit():
+    """Rate-Limiter-Zustand vor/nach jedem Test leeren (sonst akkumulieren die
+    HTTP-Aufrufe verschiedener Tests im selben Prozess und lösen 429 aus)."""
+    from app.api.rate_limit import reset
+
+    reset()
+    yield
+    reset()
+
+
 @pytest.fixture
 def sample_request() -> WorkflowRequest:
     return WorkflowRequest(title="Test", description="Ein Test-Workflow", context="Kleines Team", requirements=["Login", "Dashboard"])

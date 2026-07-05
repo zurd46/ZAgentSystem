@@ -24,7 +24,7 @@ configure_logging()
 from app.api.dashboard import router as dashboard_router  # noqa: E402
 from app.api.routes import router as api_router  # noqa: E402
 from app.api.routes_admin import router as admin_router  # noqa: E402
-from app.config import settings  # noqa: E402
+from app.config import DEFAULT_API_KEY, settings  # noqa: E402
 
 APP_VERSION = "0.1.0"
 
@@ -66,7 +66,7 @@ async def lifespan(app: FastAPI):
         logger.warning(f"  ⚠ Reconcile unterbrochener Workflows fehlgeschlagen: {exc}")
 
     logger.info("  ✓ API gesichert mit X-API-Key Header")
-    if not settings.is_production and settings.api_key == "zk-dev-key-12345":
+    if not settings.is_production and settings.api_key == DEFAULT_API_KEY:
         logger.warning(
             "  ⚠ Es wird der unsichere Default-API-Key verwendet (nur für Entwicklung!)."
         )
