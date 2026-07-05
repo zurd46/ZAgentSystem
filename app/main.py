@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import sys
 from contextlib import asynccontextmanager
+
+# Windows: psycopg3-async (langchain-postgres/pgvector) benötigt den
+# Selector-Event-Loop. Muss vor dem Erzeugen des uvicorn-Loops gesetzt werden.
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware

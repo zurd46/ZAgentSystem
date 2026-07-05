@@ -26,7 +26,15 @@ class VectorStore:
 
     def initialize(self, embeddings: Any) -> None:
         self._ef = embeddings
-        self._store = PGVector(embeddings=self._ef, collection_name=self._collection, connection=self._conn, use_jsonb=True)
+        # async_mode=True + psycopg3-URL -> langchain-postgres legt den Async-Engine
+        # an, den aadd_texts/asimilarity_search benötigen.
+        self._store = PGVector(
+            embeddings=self._ef,
+            collection_name=self._collection,
+            connection=self._conn,
+            use_jsonb=True,
+            async_mode=True,
+        )
         logger.info(f"  Vector Store: {self._collection}")
 
     async def add_documents(self, texts: list[str], metadatas: list[dict[str, Any]] | None = None, ids: list[str] | None = None) -> list[str]:

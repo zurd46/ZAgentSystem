@@ -73,6 +73,9 @@ async def main() -> int:
 
 
 if __name__ == "__main__":
+    # Windows: psycopg3-async braucht den Selector-Loop (nicht Proactor).
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     logger.remove()
     logger.add(sys.stderr, level="INFO")
     sys.exit(asyncio.run(main()))
