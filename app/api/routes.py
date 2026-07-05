@@ -15,12 +15,13 @@ from app.models.schemas import (
     HealthResponse,
     RAGQuery,
     RAGResult,
+    Task,
     Workflow,
     WorkflowRequest,
     WorkflowStatus,
 )
 from app.orchestration.orchestrator import get_orchestrator
-from app.orchestration.workflow import WorkflowManager
+from app.orchestration.workflow import get_workflow_manager
 
 router = APIRouter(dependencies=[Depends(verify_api_key)])
 
@@ -89,7 +90,7 @@ async def create_workflow(request: WorkflowRequest) -> Workflow:
 )
 async def get_workflow(workflow_id: str) -> WorkflowStatus:
     """Status eines Workflows abrufen."""
-    manager = WorkflowManager()
+    manager = get_workflow_manager()
     status_result = await manager.get_workflow_status(workflow_id)
     if status_result is None:
         raise HTTPException(
@@ -107,7 +108,7 @@ async def get_workflow(workflow_id: str) -> WorkflowStatus:
 )
 async def list_workflows() -> list[WorkflowStatus]:
     """Alle Workflows auflisten."""
-    manager = WorkflowManager()
+    manager = get_workflow_manager()
     return await manager.list_workflows()
 
 
@@ -154,7 +155,7 @@ async def execute_agent_directly(
             detail=f"Agent mit Rolle '{role.value}' nicht gefunden.",
         )
 
-    task = Task(  # type: ignore
+    task = Task(
         workflow_id=request.workflow_id or f"direct_{role.value}",
         title=request.title,
         description=request.description,
@@ -167,8 +168,7 @@ async def execute_agent_directly(
         rag = get_rag_engine()
         await rag.initialize()
 
-        from app.models.schemas import Task as TaskModel
-        result = await agent.execute(task)  # type: ignore
+        result = await agent.execute(task)
         return {
             "success": result.state.name == "COMPLETED",
             "task_id": result.task_id,

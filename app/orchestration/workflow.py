@@ -63,3 +63,17 @@ class WorkflowManager:
         count = len(self._workflows)
         self._workflows.clear()
         logger.warning(f"Workflows gelöscht: {count}")
+
+
+# Prozessweiter Singleton: Der Workflow-Store muss über alle Aufrufer
+# (Orchestrator, API-Routen, Admin) hinweg geteilt werden, sonst sehen
+# GET/LIST/Reset einen leeren Store.
+_workflow_manager_instance: WorkflowManager | None = None
+
+
+def get_workflow_manager() -> WorkflowManager:
+    """Liefert die prozessweit geteilte WorkflowManager-Instanz."""
+    global _workflow_manager_instance
+    if _workflow_manager_instance is None:
+        _workflow_manager_instance = WorkflowManager()
+    return _workflow_manager_instance

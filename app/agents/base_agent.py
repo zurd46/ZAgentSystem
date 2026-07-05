@@ -7,12 +7,11 @@ from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 from loguru import logger
 
 from app.communication.bus import get_communication_bus
 from app.communication.status import get_status_tracker
-from app.config import settings
+from app.llm import build_chat_model
 from app.models.enums import AgentRole, TaskState
 from app.models.schemas import AgentMessage, AgentStatus, Task
 from app.rag.engine import get_rag_engine
@@ -46,14 +45,9 @@ class BaseAgent(ABC):
 
     @property
     def llm(self) -> BaseChatModel:
-        """Lazy-Initialisierung des LLM."""
+        """Lazy-Initialisierung des LLM über die Provider-Factory."""
         if self._llm is None:
-            self._llm = ChatOpenAI(
-                model=settings.openai_model,
-                temperature=settings.agent_temperature,
-                max_tokens=settings.agent_max_tokens,
-                openai_api_key=settings.openai_api_key,
-            )
+            self._llm = build_chat_model()
         return self._llm
 
     async def retrieve_context(

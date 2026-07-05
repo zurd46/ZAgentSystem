@@ -23,11 +23,10 @@ router = APIRouter(
 )
 async def reset_system() -> dict[str, str]:
     """Komplettes System zurücksetzen."""
-    from app.orchestration.workflow import WorkflowManager
+    from app.orchestration.workflow import get_workflow_manager
     from app.communication.bus import get_communication_bus
-    from app.rag.engine import get_rag_engine
 
-    wm = WorkflowManager()
+    wm = get_workflow_manager()
     await wm.reset()
 
     bus = get_communication_bus()

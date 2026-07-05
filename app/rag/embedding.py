@@ -4,10 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from langchain_openai import OpenAIEmbeddings
-from loguru import logger
-
 from app.config import settings
+from app.llm import build_embeddings
 
 
 class EmbeddingManager:
@@ -18,8 +16,7 @@ class EmbeddingManager:
     def initialize(self) -> Any:
         if self._embeddings is not None:
             return self._embeddings
-        self._embeddings = OpenAIEmbeddings(model=settings.openai_embedding_model, openai_api_key=settings.openai_api_key, dimensions=self._dimension)
-        logger.info(f"  Embedding Model: {settings.openai_embedding_model}")
+        self._embeddings = build_embeddings()
         return self._embeddings
 
     @property

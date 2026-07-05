@@ -68,7 +68,7 @@ class DatabaseManager:
         """Check if the database is reachable."""
         try:
             async with self.get_session() as session:
-                await session.execute(text("SELECT 1"))
+                session.execute(text("SELECT 1"))
             return True
         except Exception as exc:
             logger.error(f"Database health check failed: {exc}")
@@ -77,8 +77,7 @@ class DatabaseManager:
     async def enable_pgvector(self) -> None:
         """Enable the pgvector extension if not already enabled."""
         async with self.get_session() as session:
-            await session.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-            await session.commit()
+            session.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         logger.info("pgvector extension enabled")
 
 

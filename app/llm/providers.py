@@ -1,0 +1,183 @@
+"""Provider-Factory für Chat- und Embedding-Modelle.
+
+Kapselt die Auswahl des LLM-Providers. Alle unterstützten Provider
+(OpenAI, OpenRouter, Together AI, LM Studio, Ollama) sprechen die
+OpenAI-kompatible API, daher reicht `langchain-openai` mit einer je
+Provider unterschiedlichen ``base_url`` und ``api_key`` aus.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from langchain_core.language_models import BaseChatModel
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from loguru import logger
+
+from app.config import settings
+
+# Bekannte Provider-Namen
+OPENAI = "openai"
+OPENROUTER = "openrouter"
+TOGETHER = "together"
+LMSTUDIO = "lmstudio"
+OLLAMA = "ollama"
+
+SUPPORTED_PROVIDERS = (OPENAI, OPENROUTER, TOGETHER, LMSTUDIO, OLLAMA)
+
+
+@dataclass(frozen=True)
+class ProviderConfig:
+    """Aufgelöste Verbindungsdaten für einen Provider."""
+
+    name: str
+    base_url: str | None
+    api_key: str
+    chat_model: str
+    embedding_model: str
+    #: OpenAI unterstützt das ``dimensions``-Feld bei Embeddings; andere nicht.
+    supports_embedding_dimensions: bool
+
+
+def _normalize(provider: str) -> str:
+    return (provider or OPENAI).strip().lower()
+
+
+def resolve_provider(provider: str | None = None) -> ProviderConfig:
+    """Löst Provider-Name -> konkrete Verbindungsdaten auf.
+
+    Generische Overrides (``llm_model``, ``llm_base_url``, ``llm_api_key``)
+    haben Vorrang vor den Provider-Defaults.
+    """
+    name = _normalize(provider or settings.llm_provider)
+
+    if name == OPENAI:
+        cfg = ProviderConfig(
+            name=name,
+            base_url=None,  # LangChain nutzt den OpenAI-Standard-Endpunkt
+            api_key=settings.openai_api_key,
+            chat_model=settings.openai_model,
+            embedding_model=settings.openai_embedding_model,
+            supports_embedding_dimensions=True,
+        )
+    elif name == OPENROUTER:
+        cfg = ProviderConfig(
+            name=name,
+            base_url="https://openrouter.ai/api/v1",
+            api_key=settings.openrouter_api_key,
+            chat_model=settings.openrouter_model,
+            # OpenRouter hat keinen Embeddings-Endpunkt -> Fallback OpenAI-Modell.
+            embedding_model=settings.openai_embedding_model,
+            supports_embedding_dimensions=False,
+        )
+    elif name == TOGETHER:
+        cfg = ProviderConfig(
+            name=name,
+            base_url="https://api.together.xyz/v1",
+            api_key=settings.together_api_key,
+            chat_model=settings.together_model,
+            embedding_model=settings.together_embedding_model,
+            supports_embedding_dimensions=False,
+        )
+    elif name == LMSTUDIO:
+        cfg = ProviderConfig(
+            name=name,
+            base_url=settings.lmstudio_base_url,
+            api_key=settings.lmstudio_api_key or "lm-studio",
+            chat_model=settings.lmstudio_model,
+            embedding_model=settings.lmstudio_embedding_model,
+            supports_embedding_dimensions=False,
+        )
+    elif name == OLLAMA:
+        cfg = ProviderConfig(
+            name=name,
+            base_url=settings.ollama_base_url,
+            api_key=settings.ollama_api_key or "ollama",
+            chat_model=settings.ollama_model,
+            embedding_model=settings.ollama_embedding_model,
+            supports_embedding_dimensions=False,
+        )
+    else:
+        raise ValueError(
+            f"Unbekannter LLM-Provider '{name}'. "
+            f"Erlaubt: {', '.join(SUPPORTED_PROVIDERS)}"
+        )
+
+    # Generische Overrides anwenden.
+    return ProviderConfig(
+        name=cfg.name,
+        base_url=settings.llm_base_url or cfg.base_url,
+        api_key=settings.llm_api_key or cfg.api_key,
+        chat_model=settings.llm_model or cfg.chat_model,
+        embedding_model=cfg.embedding_model,
+        supports_embedding_dimensions=cfg.supports_embedding_dimensions,
+    )
+
+
+def build_chat_model(
+    provider: str | None = None,
+    *,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+) -> BaseChatModel:
+    """Baut das Chat-Modell für den konfigurierten (oder gewählten) Provider."""
+    cfg = resolve_provider(provider)
+
+    if not cfg.api_key:
+        # Lokale Provider brauchen keinen echten Key; Cloud-Provider schon.
+        if cfg.name in (OPENAI, OPENROUTER, TOGETHER):
+            logger.warning(
+                f"Kein API-Key für Provider '{cfg.name}' gesetzt – "
+                f"Aufrufe werden vermutlich fehlschlagen."
+            )
+
+    logger.info(
+        f"Initialisiere Chat-Modell: provider={cfg.name} model={cfg.chat_model} "
+        f"base_url={cfg.base_url or 'openai-default'}"
+    )
+
+    return ChatOpenAI(
+        model=cfg.chat_model,
+        temperature=settings.agent_temperature if temperature is None else temperature,
+        max_tokens=settings.agent_max_tokens if max_tokens is None else max_tokens,
+        api_key=cfg.api_key or "not-needed",
+        base_url=cfg.base_url,
+    )
+
+
+def build_embeddings(provider: str | None = None) -> OpenAIEmbeddings:
+    """Baut das Embedding-Modell für den Embedding-Provider.
+
+    Nutzt ``embedding_provider`` falls gesetzt, sonst ``llm_provider``.
+    """
+    name = provider or settings.embedding_provider or settings.llm_provider
+
+    if _normalize(name) == OPENROUTER:
+        logger.warning(
+            "OpenRouter bietet keinen Embeddings-Endpunkt – falle für Embeddings "
+            "auf OpenAI zurück. Setze EMBEDDING_PROVIDER explizit für lokale Modelle."
+        )
+        name = OPENAI
+
+    cfg = resolve_provider(name)
+    model = settings.embedding_model or cfg.embedding_model
+
+    kwargs: dict = {
+        "model": model,
+        "api_key": cfg.api_key or "not-needed",
+        "base_url": cfg.base_url,
+    }
+
+    if cfg.supports_embedding_dimensions:
+        # Nur OpenAI text-embedding-3-* unterstützt frei wählbare Dimensionen.
+        kwargs["dimensions"] = settings.vector_dimension
+    else:
+        # Lokale / kompatible Endpunkte kennen tiktoken-Chunking oft nicht.
+        kwargs["check_embedding_ctx_length"] = False
+
+    logger.info(
+        f"Initialisiere Embeddings: provider={cfg.name} model={model} "
+        f"base_url={cfg.base_url or 'openai-default'}"
+    )
+
+    return OpenAIEmbeddings(**kwargs)

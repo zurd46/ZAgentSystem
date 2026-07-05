@@ -24,11 +24,61 @@ class Settings(BaseSettings):
     api_key_header: str = "X-API-Key"
 
     # ──────────────────────────────────────────────
-    #  OpenAI / LLM
+    #  LLM Provider-Auswahl
+    # ──────────────────────────────────────────────
+    # Unterstützt: openai | openrouter | together | lmstudio | ollama
+    # Alle Provider sprechen die OpenAI-kompatible Chat-Completions-API.
+    llm_provider: str = "openai"
+
+    # Generische Overrides (leer lassen -> Provider-Defaults werden genutzt).
+    llm_model: str = ""
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+
+    # ──────────────────────────────────────────────
+    #  OpenAI
     # ──────────────────────────────────────────────
     openai_api_key: str = ""
     openai_model: str = "gpt-4-turbo"
     openai_embedding_model: str = "text-embedding-3-small"
+
+    # ──────────────────────────────────────────────
+    #  OpenRouter (https://openrouter.ai)
+    # ──────────────────────────────────────────────
+    openrouter_api_key: str = ""
+    openrouter_model: str = "openai/gpt-4o-mini"
+
+    # ──────────────────────────────────────────────
+    #  Together AI (https://together.ai)
+    # ──────────────────────────────────────────────
+    together_api_key: str = ""
+    together_model: str = "meta-llama/Llama-3.3-70B-Instruct-Turbo"
+    together_embedding_model: str = "togethercomputer/m2-bert-80M-8k-retrieval"
+
+    # ──────────────────────────────────────────────
+    #  LM Studio (lokal, OpenAI-kompatibler Server)
+    # ──────────────────────────────────────────────
+    lmstudio_base_url: str = "http://localhost:1234/v1"
+    lmstudio_api_key: str = "lm-studio"
+    lmstudio_model: str = "local-model"
+    lmstudio_embedding_model: str = "text-embedding-nomic-embed-text-v1.5"
+
+    # ──────────────────────────────────────────────
+    #  Ollama (lokal, OpenAI-kompatibler Endpunkt unter /v1)
+    # ──────────────────────────────────────────────
+    ollama_base_url: str = "http://localhost:11434/v1"
+    ollama_api_key: str = "ollama"
+    ollama_model: str = "llama3.1"
+    ollama_embedding_model: str = "nomic-embed-text"
+
+    # ──────────────────────────────────────────────
+    #  Embeddings
+    # ──────────────────────────────────────────────
+    # Provider für Embeddings (leer -> nutzt llm_provider).
+    # HINWEIS: OpenRouter bietet KEINEN Embeddings-Endpunkt ->
+    # hier openai/together/ollama/lmstudio verwenden.
+    embedding_provider: str = ""
+    embedding_model: str = ""
 
     # ──────────────────────────────────────────────
     #  Datenbank

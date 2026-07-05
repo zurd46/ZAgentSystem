@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
 
 from loguru import logger
 
@@ -14,7 +13,7 @@ from app.config import settings
 from app.models.enums import AgentRole, TaskState, WorkflowState
 from app.models.schemas import Task, Workflow, WorkflowRequest
 from app.orchestration.planner import Planner
-from app.orchestration.workflow import WorkflowManager
+from app.orchestration.workflow import get_workflow_manager
 from app.rag.engine import get_rag_engine
 
 
@@ -32,16 +31,16 @@ class WorkflowOrchestrator:
     """
 
     def __init__(self) -> None:
-        self._workflow_manager = WorkflowManager()
+        self._workflow_manager = get_workflow_manager()
         self._planner = Planner()
         self._status_tracker = get_status_tracker()
         self._rag_engine = get_rag_engine()
         AgentRegistry.initialize()
 
     async def start_workflow(self, request: WorkflowRequest) -> Workflow:
-        logger.info(f"═" * 50)
+        logger.info("═" * 50)
         logger.info(f"  Workflow gestartet: {request.title}")
-        logger.info(f"═" * 50)
+        logger.info("═" * 50)
 
         await self._rag_engine.initialize()
 

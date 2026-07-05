@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from langchain.text_splitter import RecursiveCharacterTextSplitter
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 from loguru import logger
 
 from app.config import CHUNK_OVERLAP, CHUNK_SIZE
@@ -51,7 +51,12 @@ class RAGEngine:
         result = await self.query(query=query, agent_role=agent_role, top_k=top_k)
         if not result.chunks:
             return "No relevant context found in the knowledge base."
-        parts = [f"[Context {i+1}] (source: {c.metadata.get('source','?')}, score: {c.get('score',0):.2f})\n{c.content}" for i, c in enumerate(result.chunks)]
+        parts = [
+            f"[Context {i+1}] "
+            f"(source: {c.get('metadata', {}).get('source', '?')}, "
+            f"score: {c.get('score', 0.0):.2f})\n{c.get('content', '')}"
+            for i, c in enumerate(result.chunks)
+        ]
         return "\n---\n".join(parts)
 
     async def share_knowledge(self, from_role: AgentRole, to_role: AgentRole, content: str, metadata: dict[str, Any] | None = None) -> list[str]:
