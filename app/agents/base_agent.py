@@ -1,9 +1,8 @@
-"""Base agent class that all specialized agents inherit from."""
+"""Basis-Agenten-Klasse – alle spezialisierten Agenten erben hiervon."""
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from datetime import datetime
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
@@ -21,11 +20,14 @@ from app.rag.engine import get_rag_engine
 
 class BaseAgent(ABC):
     """
-    Abstract base agent with shared functionality:
-    - RAG context retrieval
-    - LLM invocation
-    - Status reporting
-    - Communication via bus
+    Abstrakte Basisklasse für alle Agenten.
+
+    Bietet:
+    - RAG-Kontextabruf
+    - LLM-Invocation
+    - Status-Reporting an den Orchestrator
+    - Kommunikation via Bus
+    - Cross-Agent-Wissensaustausch via RAG
     """
 
     def __init__(self, role: AgentRole) -> None:
@@ -39,12 +41,12 @@ class BaseAgent(ABC):
     @property
     @abstractmethod
     def system_prompt(self) -> str:
-        """The system prompt that defines this agent's expertise and behavior."""
+        """Definiert die Expertise und das Verhalten dieses Agenten."""
         ...
 
     @property
     def llm(self) -> BaseChatModel:
-        """Lazy-initialized LLM instance."""
+        """Lazy-Initialisierung des LLM."""
         if self._llm is None:
             self._llm = ChatOpenAI(
                 model=settings.openai_model,
@@ -60,7 +62,7 @@ class BaseAgent(ABC):
         top_k: int = 3,
         additional_filters: dict[str, Any] | None = None,
     ) -> str:
-        """Retrieve relevant context from the RAG system."""
+        """Relevantes Wissen aus dem RAG abrufen."""
         return await self._rag_engine.query_for_agent(
             query=query,
             agent_role=self.role,
@@ -69,9 +71,10 @@ class BaseAgent(ABC):
 
     async def think(self, task: Task, context: str | None = None) -> str:
         """
-        Have the agent reason about a task using RAG context + its system prompt.
+        Der Agent denkt über eine Aufgabe nach, unter Verwendung von
+        RAG-Kontext + System-Prompt.
 
-        Returns the raw LLM response.
+        Gibt die rohe LLM-Antwort zurück.
         """
         rag_context = await self.retrieve_context(
             query=f"{task.title}: {task.description}",
@@ -90,7 +93,7 @@ class BaseAgent(ABC):
                     f"**Input-Daten:** {task.input_data}\n\n"
                     f"{'**Zusätzlicher Kontext:** ' + context if context else ''}\n\n"
                     f"Bitte analysiere die Aufgabe und führe sie aus. "
-                    f"Liefere ein detailliertes Ergebnis."
+                    f"Liefere ein detailliertes, strukturiertes Ergebnis."
                 )
             ),
         ]
@@ -109,7 +112,7 @@ class BaseAgent(ABC):
         next_steps: list[str] | None = None,
         needs_review: bool = False,
     ) -> AgentStatus:
-        """Create and broadcast a status report for the orchestrator."""
+        """Einen Statusbericht erstellen und an den Orchestrator senden."""
         status = AgentStatus(
             agent_role=self.role,
             workflow_id=task.workflow_id,
@@ -123,10 +126,8 @@ class BaseAgent(ABC):
             needs_review=needs_review,
         )
 
-        # Track locally
         self._status_tracker.record_status(status)
 
-        # Notify orchestrator via bus
         await self._bus.send_status_update(
             sender=self.role,
             workflow_id=task.workflow_id,
@@ -145,7 +146,7 @@ class BaseAgent(ABC):
         content: str,
         message_type: str = "general",
     ) -> None:
-        """Send a message to another agent via the communication bus."""
+        """Eine Nachricht an einen anderen Agenten senden."""
         message = AgentMessage(
             sender_role=self.role,
             recipient_role=recipient,
@@ -162,15 +163,18 @@ class BaseAgent(ABC):
         content: str,
         metadata: dict[str, Any] | None = None,
     ) -> None:
-        """Share knowledge with all other agents via RAG."""
+        """
+        Wissen mit allen anderen Agenten teilen, indem es ins RAG
+        eingespielt wird. Andere Agenten finden es via schema-gefilterter Suche.
+        """
         await self._rag_engine.share_knowledge(
             from_role=self.role,
-            to_role=self.role,  # stored with this role for filtering
+            to_role=self.role,
             content=content,
             metadata=metadata,
         )
 
     @abstractmethod
     async def execute(self, task: Task, context: str | None = None) -> Task:
-        """Execute a task. Must be implemented by each agent."""
+        """Eine Aufgabe ausführen. Muss von jedem spezialisierten Agenten implementiert werden."""
         ...
