@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     # ──────────────────────────────────────────────
     # Unterstützt: openai | openrouter | together | lmstudio | ollama
     # Alle Provider sprechen die OpenAI-kompatible Chat-Completions-API.
-    llm_provider: str = "openai"
+    llm_provider: str = "openrouter"
 
     # Generische Overrides (leer lassen -> Provider-Defaults werden genutzt).
     llm_model: str = ""
@@ -76,8 +76,8 @@ class Settings(BaseSettings):
     # ──────────────────────────────────────────────
     # Provider für Embeddings (leer -> nutzt llm_provider).
     # HINWEIS: OpenRouter bietet KEINEN Embeddings-Endpunkt ->
-    # hier openai/together/ollama/lmstudio verwenden.
-    embedding_provider: str = ""
+    # Standard = lmstudio (lokal, OpenAI-frei). Alternativen: together/ollama.
+    embedding_provider: str = "lmstudio"
     embedding_model: str = ""
 
     # ──────────────────────────────────────────────
@@ -88,7 +88,7 @@ class Settings(BaseSettings):
     # ──────────────────────────────────────────────
     #  RAG
     # ──────────────────────────────────────────────
-    vector_dimension: int = 1536
+    vector_dimension: int = 768  # nomic-embed-text (LM Studio-Standard); OpenAI = 1536
     chunk_size: int = 1000
     chunk_overlap: int = 200
     top_k_results: int = 5

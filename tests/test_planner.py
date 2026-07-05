@@ -8,10 +8,10 @@ from app.orchestration.planner import Planner
 
 def test_topological_sort() -> None:
     wf = Workflow(workflow_id="t", title="T", description="T")
-    a = Task(workflow_id="t", title="A", task_id="a")
-    b = Task(workflow_id="t", title="B", task_id="b", depends_on=["a"])
-    c = Task(workflow_id="t", title="C", task_id="c", depends_on=["a"])
-    d = Task(workflow_id="t", title="D", task_id="d", depends_on=["b", "c"])
+    a = Task(workflow_id="t", title="A", description="A", task_id="a")
+    b = Task(workflow_id="t", title="B", description="B", task_id="b", depends_on=["a"])
+    c = Task(workflow_id="t", title="C", description="C", task_id="c", depends_on=["a"])
+    d = Task(workflow_id="t", title="D", description="D", task_id="d", depends_on=["b", "c"])
     wf.tasks = [a, b, c, d]
 
     planner = Planner()
@@ -24,8 +24,8 @@ def test_topological_sort() -> None:
 
 def test_ready_tasks() -> None:
     wf = Workflow(workflow_id="t", title="T", description="T")
-    a = Task(workflow_id="t", title="A", task_id="a")
-    b = Task(workflow_id="t", title="B", task_id="b", depends_on=["a"])
+    a = Task(workflow_id="t", title="A", description="A", task_id="a")
+    b = Task(workflow_id="t", title="B", description="B", task_id="b", depends_on=["a"])
     wf.tasks = [a, b]
 
     planner = Planner()

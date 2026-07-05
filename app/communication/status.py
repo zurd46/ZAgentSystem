@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.models.enums import AgentRole, TaskState
+from app.models.enums import TaskState
 from app.models.schemas import AgentStatus, Task
 
 

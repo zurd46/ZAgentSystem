@@ -8,6 +8,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
 
+from app.api.routes import router as api_router
+from app.api.routes_admin import router as admin_router
 from app.config import settings
 
 
@@ -16,15 +18,19 @@ async def lifespan(app: FastAPI):
     """Application Lifespan: Initialisierung und Cleanup."""
     logger.info("═" * 50)
     logger.info("  ZAgentSystem wird gestartet...")
-    logger.info(f"  Version: 0.1.0")
+    logger.info("  Version: 0.1.0")
     logger.info(f"  Log-Level: {settings.log_level}")
     logger.info("═" * 50)
 
-    # RAG initialisieren
+    # RAG initialisieren (best-effort: Server startet auch ohne erreichbare DB
+    # im degraded-Modus; RAG-Init wird beim ersten Zugriff erneut versucht).
     from app.rag.engine import get_rag_engine
     rag = get_rag_engine()
-    await rag.initialize()
-    logger.info("  ✓ RAG Engine initialisiert")
+    try:
+        await rag.initialize()
+        logger.info("  ✓ RAG Engine initialisiert")
+    except Exception as exc:
+        logger.warning(f"  ⚠ RAG Engine nicht initialisiert – Start im degraded-Modus: {exc}")
 
     # Agent-Registry initialisieren
     from app.agents import AgentRegistry
@@ -81,9 +87,6 @@ async def log_requests(request, call_next):
 
 
 # Router einbinden
-from app.api.routes import router as api_router
-from app.api.routes_admin import router as admin_router
-
 app.include_router(api_router, prefix="/api/v1", tags=["API"])
 app.include_router(admin_router, tags=["Admin"])
 
