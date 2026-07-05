@@ -12,7 +12,14 @@ from app.config import settings
 
 class VectorStore:
     def __init__(self, connection_string: str | None = None) -> None:
-        self._conn = connection_string or settings.database_url.replace("+psycopg2", "")
+        # langchain-postgres nutzt async (aadd_texts/asimilarity_search) und braucht
+        # daher psycopg3 (async-fähig). psycopg2 erzeugt nur einen Sync-Engine ->
+        # "_async_engine not found". Verbindungs-URL auf +psycopg (v3) normalisieren.
+        url = connection_string or settings.database_url
+        url = url.replace("+psycopg2", "+psycopg")
+        if url.startswith("postgresql://"):
+            url = url.replace("postgresql://", "postgresql+psycopg://", 1)
+        self._conn = url
         self._collection = "zagent_embeddings"
         self._ef: Any = None
         self._store: PGVector | None = None
