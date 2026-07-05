@@ -182,6 +182,76 @@ async def cancel_workflow(workflow_id: str) -> dict[str, Any]:
 
 
 # ══════════════════════════════════════════════
+#  Generierter Code (Projekt-Dateien)
+# ══════════════════════════════════════════════
+
+
+@router.get(
+    "/workflows/{workflow_id}/files",
+    summary="Erzeugte Projekt-Dateien auflisten",
+    description="Listet alle vom Agentensystem erzeugten Dateien eines Workflows.",
+)
+async def list_generated_files(workflow_id: str) -> dict[str, Any]:
+    """Alle erzeugten Dateien eines Workflows (Pfad + Größe)."""
+    from app.workspace import get_workspace
+
+    files = get_workspace().list_files(workflow_id)
+    return {"workflow_id": workflow_id, "count": len(files), "files": files}
+
+
+@router.get(
+    "/workflows/{workflow_id}/files/{file_path:path}",
+    summary="Inhalt einer erzeugten Datei",
+    description="Liefert den Inhalt einer erzeugten Projekt-Datei als Text.",
+)
+async def get_generated_file(workflow_id: str, file_path: str) -> dict[str, Any]:
+    """Inhalt einer einzelnen erzeugten Datei."""
+    from app.workspace import get_workspace
+
+    content = get_workspace().read_file(workflow_id, file_path)
+    if content is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Datei '{file_path}' nicht gefunden.",
+        )
+    return {"workflow_id": workflow_id, "path": file_path, "content": content}
+
+
+@router.get(
+    "/workflows/{workflow_id}/download",
+    summary="Erzeugtes Projekt als ZIP herunterladen",
+    description="Packt alle erzeugten Dateien des Workflows als ZIP (komplette Ordnerstruktur).",
+)
+async def download_generated_project(workflow_id: str):
+    """Das komplette erzeugte Projekt als ZIP-Download."""
+    import io
+    import zipfile
+
+    from fastapi.responses import StreamingResponse
+
+    from app.workspace import get_workspace
+
+    ws = get_workspace()
+    root = ws.workflow_dir(workflow_id)
+    files = ws.list_files(workflow_id)
+    if not files:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Keine erzeugten Dateien für diesen Workflow.",
+        )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for f in files:
+            zf.write(root / f["path"], arcname=f["path"])
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="project_{workflow_id[:8]}.zip"'},
+    )
+
+
+# ══════════════════════════════════════════════
 #  Agents
 # ══════════════════════════════════════════════
 

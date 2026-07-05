@@ -149,6 +149,10 @@ class Settings(BaseSettings):
     # Leere/fehlende Felder fallen auf die globalen Defaults zurück.
     agent_overrides: dict[str, dict[str, Any]] = {}
 
+    # Verzeichnis, in das die Agenten erzeugten Code schreiben
+    # (je Workflow ein Unterordner mit der workflow_id).
+    generated_code_dir: str = "generated"
+
     # ──────────────────────────────────────────────
     #  Kosten / Budget
     # ──────────────────────────────────────────────

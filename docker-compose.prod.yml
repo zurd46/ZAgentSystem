@@ -1,0 +1,54 @@
+# Produktions-Compose: kein Code-Mount, kein --reload, non-root Image,
+# Secrets ausschließlich über Umgebungsvariablen (nicht eingecheckt).
+#
+# Vor dem Start setzen (z. B. via .env-Datei NEBEN diesem Compose oder im Shell-
+# Environment):
+#   POSTGRES_PASSWORD, API_KEY, ADMIN_API_KEY, CORS_ORIGINS, <Provider>_API_KEY
+#
+# Start:  docker compose -f docker-compose.prod.yml up -d --build
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: zagent-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: zagentsystem
+      POSTGRES_USER: zagent
+      # Kein Default -> Start schlägt fehl, wenn das Secret nicht gesetzt ist.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD muss gesetzt sein}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zagent -d zagentsystem"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # Kein Port-Mapping nach außen: DB nur im internen Netz erreichbar.
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: zagent-api:latest
+    container_name: zagent-api
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+psycopg2://zagent:${POSTGRES_PASSWORD}@postgres:5432/zagentsystem
+      API_KEY: ${API_KEY:?API_KEY muss gesetzt sein}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:?ADMIN_API_KEY muss gesetzt sein}
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS-Allowlist muss gesetzt sein}
+      LOG_FORMAT: json
+      LLM_PROVIDER: ${LLM_PROVIDER:-openrouter}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      TOGETHER_API_KEY: ${TOGETHER_API_KEY:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
