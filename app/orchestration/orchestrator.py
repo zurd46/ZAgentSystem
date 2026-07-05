@@ -135,6 +135,11 @@ class WorkflowOrchestrator:
                         await self._workflow_manager.update_task(workflow_id, task)
                         continue
                     context = await self._collect_context(workflow, task)
+                    # Task als laufend markieren und persistieren, BEVOR der Agent
+                    # startet – so zeigt das Live-Dashboard „arbeitet" statt erst
+                    # beim Fertigwerden. Läuft pro Level parallel.
+                    task.state = TaskState.IN_PROGRESS
+                    await self._workflow_manager.update_task(workflow_id, task)
                     exec_tasks.append(task)
                     coros.append(self._execute_task(task, agent, context))
 
