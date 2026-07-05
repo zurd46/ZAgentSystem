@@ -57,7 +57,8 @@ class WorkflowOrchestrator:
             input_data={"title": workflow.title, "description": workflow.description, "context": request.context},
         )
         await self._workflow_manager.add_task(workflow.workflow_id, planning_task)
-        planned_task = await orchestrator.execute(planning_task)
+        # run() = Planung mit automatischem Retry + Lernen aus Fehlern
+        planned_task = await orchestrator.run(planning_task)
         await self._workflow_manager.update_task(workflow.workflow_id, planned_task)
 
         if planned_task.state == TaskState.FAILED:

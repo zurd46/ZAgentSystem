@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
 
+from app.api.dashboard import router as dashboard_router
 from app.api.routes import router as api_router
 from app.api.routes_admin import router as admin_router
 from app.config import settings
@@ -89,6 +90,7 @@ async def log_requests(request, call_next):
 # Router einbinden
 app.include_router(api_router, prefix="/api/v1", tags=["API"])
 app.include_router(admin_router, tags=["Admin"])
+app.include_router(dashboard_router, tags=["Meta"])  # /dashboard (HTML, ungeschützt)
 
 
 # Root-Endpunkt (ungeschützt)
@@ -98,6 +100,7 @@ async def root() -> dict[str, str]:
         "service": "ZAgentSystem",
         "version": "0.1.0",
         "docs": "/docs",
+        "dashboard": "/dashboard",
         "health": "/api/v1/health",
         "authentication": "X-API-Key Header",
     }
