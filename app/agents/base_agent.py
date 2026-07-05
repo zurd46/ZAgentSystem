@@ -60,12 +60,21 @@ class BaseAgent(ABC):
         top_k: int = 3,
         additional_filters: dict[str, Any] | None = None,
     ) -> str:
-        """Relevantes Wissen aus dem RAG abrufen."""
-        return await self._rag_engine.query_for_agent(
-            query=query,
-            agent_role=self.role,
-            top_k=top_k,
-        )
+        """Relevantes Wissen aus dem RAG abrufen.
+
+        Robust: Ein RAG-/DB-Ausfall darf den Agenten nicht blockieren – dann
+        wird ohne Kontext weitergearbeitet (degraded), statt die Aufgabe
+        scheitern zu lassen.
+        """
+        try:
+            return await self._rag_engine.query_for_agent(
+                query=query,
+                agent_role=self.role,
+                top_k=top_k,
+            )
+        except Exception as exc:
+            logger.warning(f"[{self.role.value}] RAG-Kontext nicht verfügbar (degraded): {exc}")
+            return "No relevant context found in the knowledge base."
 
     async def recall_lessons(self, task: Task, top_k: int = 3) -> str:
         """
@@ -213,13 +222,19 @@ class BaseAgent(ABC):
         """
         Wissen mit allen anderen Agenten teilen, indem es ins RAG
         eingespielt wird. Andere Agenten finden es via schema-gefilterter Suche.
+
+        Robust: Schlägt das Speichern fehl (z. B. DB nicht erreichbar), wird nur
+        gewarnt – das Agenten-Ergebnis bleibt trotzdem erhalten.
         """
-        await self._rag_engine.share_knowledge(
-            from_role=self.role,
-            to_role=self.role,
-            content=content,
-            metadata=metadata,
-        )
+        try:
+            await self._rag_engine.share_knowledge(
+                from_role=self.role,
+                to_role=self.role,
+                content=content,
+                metadata=metadata,
+            )
+        except Exception as exc:
+            logger.warning(f"[{self.role.value}] Wissensaustausch fehlgeschlagen (degraded): {exc}")
 
     @staticmethod
     def _solution_summary(task: Task) -> str:
