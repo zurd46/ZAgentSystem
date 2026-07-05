@@ -1,4 +1,4 @@
-"""Enum definitions for Agent roles, task states, and workflow states."""
+"""Enum-Definitionen für Agent-Rollen, Task-Zustände und Workflow-Zustände."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from enum import StrEnum
 
 
 class AgentRole(StrEnum):
-    """All specialized agent roles in the system."""
+    """Alle spezialisierten Agent-Rollen im System."""
 
     ORCHESTRATOR = "orchestrator"
     REQUIREMENTS = "requirements"
@@ -21,7 +21,7 @@ class AgentRole(StrEnum):
 
 
 class TaskState(StrEnum):
-    """State machine for individual tasks."""
+    """Zustandsautomat für einzelne Tasks."""
 
     PENDING = "pending"
     ASSIGNED = "assigned"
@@ -34,7 +34,7 @@ class TaskState(StrEnum):
 
 
 class WorkflowState(StrEnum):
-    """State machine for the overall workflow."""
+    """Zustandsautomat für den gesamten Workflow."""
 
     CREATED = "created"
     PLANNING = "planning"

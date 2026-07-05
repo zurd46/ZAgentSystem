@@ -1,4 +1,4 @@
-"""Asynchronous communication bus for inter-agent messaging."""
+"""Asynchroner Communication Bus für Agenten-Kommunikation."""
 
 from __future__ import annotations
 
@@ -12,115 +12,60 @@ from app.models.schemas import AgentMessage
 
 
 class CommunicationBus:
-    """
-    Central message bus that enables agents to communicate asynchronously.
-
-    Supports:
-    - Direct messaging between agents
-    - Broadcast to all agents
-    - Role-based subscriptions
-    - Message queuing for async processing
-    """
-
     def __init__(self) -> None:
-        self._subscribers: dict[AgentRole, list[Callable[[AgentMessage], Any]]] = {}
-        self._message_history: list[AgentMessage] = []
-        self._max_history: int = 1000
+        self._subscribers: dict[AgentRole, list[Callable]] = {}
+        self._history: list[AgentMessage] = []
+        self._max_history = 1000
 
-    def subscribe(self, role: AgentRole, callback: Callable[[AgentMessage], Any]) -> None:
-        """Register a callback for messages addressed to a specific role."""
-        if role not in self._subscribers:
-            self._subscribers[role] = []
-        self._subscribers[role].append(callback)
-        logger.debug(f"Subscribed callback for role '{role.value}'")
-
-    def unsubscribe(self, role: AgentRole, callback: Callable[[AgentMessage], Any]) -> None:
-        """Remove a previously registered callback."""
-        if role in self._subscribers:
-            self._subscribers[role] = [
-                cb for cb in self._subscribers[role] if cb is not callback
-            ]
-            logger.debug(f"Unsubscribed callback for role '{role.value}'")
+    def subscribe(self, role: AgentRole, callback: Callable) -> None:
+        self._subscribers.setdefault(role, []).append(callback)
 
     async def send(self, message: AgentMessage) -> None:
-        """
-        Send a message to the appropriate recipient(s).
-
-        - If recipient_role is set → deliver to that specific agent
-        - If recipient_role is None → broadcast to all subscribers
-        """
-        self._message_history.append(message)
-        if len(self._message_history) > self._max_history:
-            self._message_history = self._message_history[-self._max_history:]
-
-        logger.debug(
-            f"Bus: {message.sender_role.value} -> "
-            f"{message.recipient_role.value if message.recipient_role else 'ALL'}: "
-            f"{message.content[:80]}..."
-        )
+        self._history.append(message)
+        if len(self._history) > self._max_history:
+            self._history = self._history[-self._max_history:]
 
         if message.recipient_role:
-            # Direct message
-            callbacks = self._subscribers.get(message.recipient_role, [])
-            for cb in callbacks:
+            for cb in self._subscribers.get(message.recipient_role, []):
                 try:
-                    await cb(message) if hasattr(cb, "__await__") else cb(message)
-                except Exception as exc:
-                    logger.error(
-                        f"Error delivering message to {message.recipient_role.value}: {exc}"
-                    )
+                    r = cb(message)
+                    if hasattr(r, "__await__"):
+                        await r
+                except Exception as e:
+                    logger.error(f"Bus delivery error: {e}")
         else:
-            # Broadcast to all
-            for role, callbacks in self._subscribers.items():
+            for role, cbs in self._subscribers.items():
                 if role == message.sender_role:
-                    continue  # Don't send back to sender
-                for cb in callbacks:
+                    continue
+                for cb in cbs:
                     try:
-                        await cb(message) if hasattr(cb, "__await__") else cb(message)
-                    except Exception as exc:
-                        logger.error(f"Error broadcasting to {role.value}: {exc}")
+                        r = cb(message)
+                        if hasattr(r, "__await__"):
+                            await r
+                    except Exception as e:
+                        logger.error(f"Bus broadcast error: {e}")
 
-    async def send_status_update(
-        self,
-        sender: AgentRole,
-        workflow_id: str,
-        task_id: str,
-        status: str,
-        details: str | None = None,
-    ) -> None:
-        """Convenience: send a status update message (usually to orchestrator)."""
-        message = AgentMessage(
-            sender_role=sender,
-            recipient_role=AgentRole.ORCHESTRATOR,
-            workflow_id=workflow_id,
-            task_id=task_id,
-            content=details or status,
-            message_type="status",
-            metadata={"status": status},
-        )
-        await self.send(message)
+    async def send_status_update(self, sender: AgentRole, workflow_id: str, task_id: str, status: str, details: str | None = None) -> None:
+        msg = AgentMessage(sender_role=sender, recipient_role=AgentRole.ORCHESTRATOR, workflow_id=workflow_id, task_id=task_id, content=details or status, message_type="status", metadata={"status": status})
+        await self.send(msg)
 
-    def get_history(
-        self,
-        workflow_id: str | None = None,
-        role: AgentRole | None = None,
-        limit: int = 50,
-    ) -> list[AgentMessage]:
-        """Get recent message history, optionally filtered."""
-        messages = self._message_history
-
+    def get_history(self, workflow_id: str | None = None, role: AgentRole | None = None, limit: int = 50) -> list[AgentMessage]:
+        msgs = self._history
         if workflow_id:
-            messages = [m for m in messages if m.workflow_id == workflow_id]
+            msgs = [m for m in msgs if m.workflow_id == workflow_id]
         if role:
-            messages = [m for m in messages if m.sender_role == role or m.recipient_role == role]
+            msgs = [m for m in msgs if m.sender_role == role or m.recipient_role == role]
+        return msgs[-limit:]
 
-        return messages[-limit:]
+    def reset(self) -> None:
+        self._history.clear()
+        self._subscribers.clear()
 
 
-# Global singleton
-communication_bus = CommunicationBus()
-
+_bus_instance: CommunicationBus | None = None
 
 def get_communication_bus() -> CommunicationBus:
-    """Get the global communication bus instance."""
-    return communication_bus
+    global _bus_instance
+    if _bus_instance is None:
+        _bus_instance = CommunicationBus()
+    return _bus_instance
